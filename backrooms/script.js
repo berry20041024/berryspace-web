@@ -40,27 +40,44 @@ const ENEMY_TYPES = {
 /* 層級：格局固定（layoutSeed 固定種子，玩家可背地圖），
    碎片來源/實體/事件位置每次隨機（run seed，多人由房主同步）。
    Level 1 是沒有實體的層級，碎片全靠事件。 */
-const LEVELS = [
-  { name:'Level 0', sub:'黃色房間', layoutSeed:20261216, need:5, hasEntities:true,
+const LEVELS = {
+  '0': { id:'0', name:'Level 0', sub:'黃色房間', layoutSeed:20261216, need:5, hasEntities:true,
     openRate:0.42, rooms:56, normal:14, elite:6, miniboss:2, boss:1, eventShards:5,
-    types:['bacteria','hound','bacteria','hound','smiler'],
+    types:['bacteria','hound','bacteria','hound','smiler'], exits:['1','2','manila'],
     bg:0x2a2105, fog:0x3a2f0a, fogD:0.024, wallTint:0xffffff, floorTint:0xffffff, ceilTint:0xffffff,
     hemiSky:0xfff2c0, hemiGround:0x4a3a10, hemiI:0.85, amb:0xffe9a8, ambI:0.35, panel:0xfff6cf,
     portals:[[[0,20],[87,64]],[[64,0],[20,87]],[[0,66],[87,22]]] },
-  { name:'Level 1', sub:'混凝土停車場', layoutSeed:71120261, need:6, hasEntities:false,
-    openRate:0.5, rooms:76, normal:0, elite:0, miniboss:0, boss:0, eventShards:18,
-    types:[], pillars:true,
+  '1': { id:'1', name:'Level 1', sub:'混凝土停車場', layoutSeed:71120261, need:6, hasEntities:true,
+    openRate:0.5, rooms:76, normal:12, elite:6, miniboss:2, boss:1, eventShards:5,
+    types:['hound','bacteria','smiler','hound'], pillars:true, exits:['2','manila','13'],
     bg:0x0d0f10, fog:0x14181a, fogD:0.028, wallTint:0x8a8f94, floorTint:0x555a5e, ceilTint:0x6a6e72,
     hemiSky:0xcfd8dc, hemiGround:0x22282a, hemiI:0.55, amb:0xb8c4c8, ambI:0.22, panel:0xe8f2f2,
     portals:[[[0,64],[87,20]],[[20,0],[64,87]],[[66,0],[22,87]]] },
-  { name:'Level 2', sub:'維修通道', layoutSeed:22261216, need:6, hasEntities:true,
+  '2': { id:'2', name:'Level 2', sub:'維修通道', layoutSeed:22261216, need:6, hasEntities:true,
     openRate:0.16, rooms:28, normal:14, elite:8, miniboss:2, boss:1, eventShards:5,
-    types:['hound','smiler','hound','bacteria','smiler'],
+    types:['hound','smiler','hound','bacteria','smiler'], pipes:true, exits:['manila','27','1'],
     bg:0x0a0806, fog:0x171008, fogD:0.036, wallTint:0x9a7a5c, floorTint:0x6a5a48, ceilTint:0x7a6a58,
     hemiSky:0xffe0b0, hemiGround:0x2a1a08, hemiI:0.5, amb:0xffd9a0, ambI:0.18, panel:0xffe2b0,
-    pipes:true,
-    portals:[[[0,38],[87,44]],[[38,0],[44,87]],[[0,72],[87,14]]] }
-];
+    portals:[[[0,38],[87,44]],[[38,0],[44,87]],[[0,72],[87,14]]] },
+  'manila': { id:'manila', name:'馬尼拉房間', sub:'米色牆面 · 安全點', layoutSeed:31415926, need:4, hasEntities:false,
+    openRate:0.55, rooms:80, normal:0, elite:0, miniboss:0, boss:0, eventShards:16,
+    types:[], exits:['1','2','13'],
+    bg:0x241608, fog:0x33200c, fogD:0.02, wallTint:0xe8b078, floorTint:0xc9a06a, ceilTint:0xd8b088,
+    hemiSky:0xffd9a8, hemiGround:0x4a2c10, hemiI:0.8, amb:0xffc890, ambI:0.4, panel:0xffc078,
+    portals:[[[0,44],[87,44]],[[44,0],[44,87]],[[0,16],[87,70]]] },
+  '27': { id:'27', name:'Level 27', sub:'木質長廊', layoutSeed:27182818, need:6, hasEntities:true,
+    openRate:0.3, rooms:44, normal:10, elite:6, miniboss:2, boss:1, eventShards:6,
+    types:['smiler','hound','bacteria','hound'], wood:true, exits:['0','manila','13'],
+    bg:0x140c05, fog:0x201408, fogD:0.03, wallTint:0xa8743c, floorTint:0x7a8a6a, ceilTint:0x8a6234,
+    hemiSky:0xffe2b8, hemiGround:0x33200c, hemiI:0.55, amb:0xffd9a0, ambI:0.22, panel:0xffe8c0,
+    portals:[[[0,28],[87,58]],[[58,0],[28,87]],[[0,74],[87,12]]] },
+  '13': { id:'13', name:'Level 13', sub:'玻璃溫室', layoutSeed:13131313, need:6, hasEntities:true,
+    openRate:0.48, rooms:70, normal:10, elite:6, miniboss:2, boss:1, eventShards:8,
+    types:['bacteria','smiler','hound','bacteria'], plants:true, exits:['manila','2','27'],
+    bg:0x0c1a10, fog:0x16281a, fogD:0.026, wallTint:0xa8c8a8, floorTint:0x5a7a4e, ceilTint:0xb8d8c0,
+    hemiSky:0xd8ffd8, hemiGround:0x1e3318, hemiI:0.75, amb:0xc8e8c0, ambI:0.3, panel:0xe8ffd8,
+    portals:[[[0,52],[87,34]],[[34,0],[52,87]],[[0,10],[87,78]]] }
+};
 const RANK = {
   normal:  { label:'',       hp:1,   dmg:1,   speed:1,    scale:1,    shards:0, glow:0x000000, glowI:0 },
   elite:   { label:'精英',   hp:3.2, dmg:1.5, speed:1.08, scale:1.35, shards:1, glow:0xff7722, glowI:0.55 },
@@ -263,7 +280,7 @@ camera.add(flashlight.target);
 let mazeGroup = null, wallBoxes = [], propBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [], mazeWalls = null;
 let blockedSegs = new Set(), blockedCells = new Set();  // 封堵區（固定格局，多人同圖）
 function generateMaze(seed, cfg) {
-  cfg = cfg || LEVELS[0];
+  cfg = cfg || LEVELS['0'];
   rng = mulberry32(seed || 12345);
   // 層級氛圍：背景/霧/材質色調/燈光
   scene.background.setHex(cfg.bg);
@@ -401,16 +418,50 @@ function generateMaze(seed, cfg) {
       }
     }
   }
+
+  if (cfg.plants) {   // Level 13 溫室植被（InstancedMesh）
+    const leafMat = new THREE.MeshStandardMaterial({ color:0x3e7a34, roughness:1 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color:0x4a5a34, roughness:1 });
+    const spotsPl = [];
+    for (let i = 0; i < 260; i++) {
+      const cx = (rng() * GRID) | 0, cy = (rng() * GRID) | 0;
+      if (blockedCells.has(cx + ',' + cy)) continue;
+      const [px, pz] = cellCenter(cx, cy);
+      spotsPl.push([px + (rng() * 2 - 1) * 1.7, pz + (rng() * 2 - 1) * 1.7]);
+    }
+    const leaves = new THREE.InstancedMesh(new THREE.ConeGeometry(0.55, 1.7, 7), leafMat, spotsPl.length);
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.13, 0.8, 6), trunkMat, spotsPl.length);
+    const pm2 = new THREE.Matrix4();
+    spotsPl.forEach(([px, pz], i) => {
+      pm2.makeTranslation(px, 1.15, pz); leaves.setMatrixAt(i, pm2);
+      pm2.makeTranslation(px, 0.4, pz); trunks.setMatrixAt(i, pm2);
+    });
+    mazeGroup.add(leaves); mazeGroup.add(trunks);
+  }
+  if (cfg.wood) {     // Level 27 木樑柱
+    const beamMat = new THREE.MeshStandardMaterial({ color:0x6e4e28, roughness:0.95 });
+    const spotsB = [];
+    for (let y = 2; y < GRID - 1; y += 4) for (let x = 2; x < GRID - 1; x += 4)
+      spotsB.push(cellCenter(x, y));
+    const beams = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, WALL_H, 0.5), beamMat, spotsB.length);
+    const bm = new THREE.Matrix4();
+    spotsB.forEach(([px, pz], i) => {
+      bm.makeTranslation(px, WALL_H / 2, pz); beams.setMatrixAt(i, bm);
+      propBoxes.push({ minX:px - 0.25, maxX:px + 0.25, minZ:pz - 0.25, maxZ:pz + 0.25, minY:0, maxY:WALL_H });
+    });
+    mazeGroup.add(beams);
+  }
   /* ---- 邊界與死路封堵：多種形式，依層級風格，都有 hitbox ----
      位置由固定格局種子決定（多人同圖）；只堵邊界牆面與死路格，
      不封必要通路（出生/出口/環繞通道仍可達）。 */
   blockedSegs = new Set(); blockedCells = new Set();
   {
-    const kindsByLevel = cfg.pillars
-      ? ['collapse', 'shutter', 'furniture', 'damp']
-      : cfg.pipes
-        ? ['collapse', 'boards', 'shutter', 'damp']
-        : ['collapse', 'furniture', 'boards', 'damp'];
+    const kindsByLevel = cfg.id === '1' ? ['collapse', 'shutter', 'furniture', 'damp']
+      : cfg.id === '2' ? ['collapse', 'boards', 'shutter', 'damp']
+      : cfg.id === '27' ? ['boards', 'furniture', 'collapse', 'damp']
+      : cfg.id === '13' ? ['damp', 'furniture', 'collapse', 'boards']
+      : cfg.id === 'manila' ? ['furniture', 'boards', 'damp', 'collapse']
+      : ['collapse', 'furniture', 'boards', 'damp'];
     const portalPts = [];
     cfg.portals.flat().forEach(([cx, cy]) => {
       const [px, pz] = cellCenter(cx, cy);
@@ -799,11 +850,11 @@ const G = {
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
   warnCd:0, msgTimer:0, time:0, downed:false,
   exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0,
-  seed:0, levelTotal:0, cycle:0, totalShards:0, mapOpen:false, portalCd:0
+  seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, portalCd:0, guideT:0
 };
-function levelCfg() { return LEVELS[G.levelTotal % LEVELS.length]; }
+function levelCfg() { return LEVELS[G.levelId] || LEVELS['0']; }
 function levelNeed() { return levelCfg().need + G.cycle; }
-function difficultyScale() { return 1 + G.cycle * 0.35; }
+function difficultyScale() { return 1 + G.depth * 0.14; }
 /* 地圖迷霧：只記自己走過的格子，每個玩家獨立、不同步 */
 const explored = new Set();
 function cellOf(x, z) {
@@ -860,7 +911,7 @@ function clearWorld() {
 function startGame(seed) {
   seed = seed || ((Math.random() * 1e9) | 0);
   G.seed = seed;
-  G.levelTotal = 0; G.cycle = 0; G.totalShards = 0; G.kills = 0;
+  G.levelId = '0'; G.depth = 0; G.cycle = 0; G.totalShards = 0; G.kills = 0;
   G.hp = G.maxHp = 100; G.sanity = 100; G.downed = false;
   G.almond = loadout.almond + (loadout.gear === 'almond' ? 2 : 0);
   G.startTime = performance.now(); G.elapsed = 0;
@@ -868,7 +919,7 @@ function startGame(seed) {
   flashlight.intensity = loadout.gear === 'flashlight' ? 60 : 22;
   flashlight.distance = loadout.gear === 'flashlight' ? 42 : 26;
   resetWeapons();
-  loadLevel(0, true);
+  loadLevel('0', true);
   G.state = 'playing';
   showScreen(null);
   $('hud').classList.remove('hidden');
@@ -878,9 +929,11 @@ function startGame(seed) {
 }
 /* 載入某一層：格局固定（layoutSeed），事件/實體位置由 run seed 隨機。
    多人全隊同步呼叫（房主廣播），地圖迷霧各自重置、不同步。 */
-function loadLevel(total, first) {
-  G.levelTotal = total;
-  G.cycle = Math.floor(total / LEVELS.length);
+function loadLevel(id, first, opts) {
+  opts = opts || {};
+  G.levelId = LEVELS[id] ? id : '0';
+  if (opts.depth !== undefined) G.depth = opts.depth;
+  G.cycle = Math.floor(G.depth / 3);
   const cfg = levelCfg();
   generateMaze(cfg.layoutSeed, cfg);          // 固定格局
   clearWorld();
@@ -889,25 +942,45 @@ function loadLevel(total, first) {
   const [sx, sz] = cellCenter(1, 1);
   playerPos.set(sx, 1.62, sz);
   G.yaw = spawnYaw(); G.pitch = 0;             // 面向開闊方向，不面牆角
-  G.shards = 0; G.shardsNeed = levelNeed();
+  G.shards = opts.keepShards ? Math.floor(G.shards / 2) : 0;
+  G.shardsNeed = levelNeed();
   G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
   G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
-  G.portalCd = 0;
-  if (!first) {                                // 進下一層：部分回復＋補給
+  G.portalCd = 0; G.guideT = 0;
+  if (!first && !opts.voidFall) {              // 進下一層：部分回復＋補給
     G.hp = Math.min(G.maxHp, G.hp + 40);
     G.sanity = Math.min(100, G.sanity + 50);
     G.almond += 1;
     giveAmmo();
     if (G.downed) { G.downed = false; G.hp = Math.max(G.hp, 50); }
   }
-  buildWorld(G.seed + total * 7919, cfg);      // 事件/物件位置隨機（房主種子同步）
+  if (opts.voidFall) {                          // 墜入虛空：理智重創、碎片損失一半
+    G.sanity = Math.max(5, G.sanity - 30);
+    if (G.downed) { G.downed = false; G.hp = Math.max(G.hp, 30); }
+  }
+  buildWorld(G.seed + G.depth * 7919 + cfg.layoutSeed % 10007, cfg);
   if (isHostOrSingle()) spawnInitialEnemies(cfg);
   revealAround(playerPos.x, playerPos.z);
   updateHUD();
-  showBanner(cfg.name + ' — ' + cfg.sub + (G.cycle ? '（第 ' + (G.cycle + 1) + ' 輪）' : ''));
-  showMessage(cfg.hasEntities
-    ? '集滿 ' + G.shardsNeed + ' 枚碎片：擊退精英/小 Boss/大 Boss 或完成事件取得，再找到出口門。'
-    : '這一層沒有實體。集滿 ' + G.shardsNeed + ' 枚碎片：完成事件取得，再找到出口門。');
+  showBanner(cfg.name + ' — ' + cfg.sub + (G.depth ? '（深入 ' + G.depth + ' 層）' : ''));
+  showMessage(opts.voidFall
+    ? '你從虛空墜回黃色房間。碎片少了一半，理智 -30。'
+    : cfg.hasEntities
+    ? '集滿 ' + G.shardsNeed + ' 枚碎片（全隊共享）：擊退精英/小 Boss/大 Boss 或完成事件，再跟著引導去出口房間選通道。'
+    : '這一層沒有實體。集滿 ' + G.shardsNeed + ' 枚碎片（全隊共享）：完成事件取得，再跟著引導去出口房間選通道。');
+}
+/* 前往指定層級（房主/單人觸發；多人全隊同步、地圖迷霧各自重置） */
+function travelTo(targetId, opts) {
+  opts = opts || {};
+  const depth = opts.voidFall ? G.depth : G.depth + 1;
+  if (MP.active && MP.isHost)
+    mpBroadcast({ t:'level', levelId:targetId, depth, seed:G.seed,
+      voidFall:!!opts.voidFall, shards:opts.voidFall ? Math.floor(G.shards / 2) : 0 });
+  loadLevel(targetId, false, { depth, voidFall:!!opts.voidFall, keepShards:!!opts.voidFall });
+  if (MP.active) {
+    playerPos.x += (MP.mySlot - 1) * 1.6;
+    playerPos.z += (MP.mySlot - 1) * 1.6;
+  }
 }
 /* 出生朝向：挑牆最少（最開闊）的方向 */
 function spawnYaw() {
@@ -938,17 +1011,22 @@ function drawMap() {
   const cv = $('map-canvas');
   if (!cv || !mazeWalls) return;
   const ctx = cv.getContext('2d');
-  const W = cv.width, cell = W / GRID;
+  const W = cv.width;
+  const VIEW = 32;                       // 以玩家為中心顯示約 32×32 格
+  const cell = W / VIEW;
+  const [pcx, pcy] = cellOf(playerPos.x, playerPos.z);
+  const ox = pcx - VIEW / 2, oy = pcy - VIEW / 2;   // 視窗左上角（格）
+  const X = cx => (cx - ox) * cell, Y = cy => (cy - oy) * cell;
   ctx.fillStyle = '#0a0906'; ctx.fillRect(0, 0, W, W);
   const cfg = levelCfg();
   for (const key of explored) {
     const [cx, cy] = key.split(',').map(Number);
-    ctx.fillStyle = cfg.hasEntities ? '#4a3d16' : '#2e3438';
-    ctx.fillRect(cx * cell, cy * cell, cell, cell);
-    // 牆
-    ctx.strokeStyle = '#e8d9a0'; ctx.lineWidth = Math.max(1.5, cell * 0.14);
+    if (cx < ox - 1 || cy < oy - 1 || cx > ox + VIEW || cy > oy + VIEW) continue;
+    ctx.fillStyle = cfg.hasEntities ? '#5a4a1c' : '#3a444a';
+    ctx.fillRect(X(cx), Y(cy), cell, cell);
+    ctx.strokeStyle = '#f0dfa8'; ctx.lineWidth = Math.max(2, cell * 0.16);
     ctx.beginPath();
-    const w = mazeWalls[cy][cx], x0 = cx * cell, y0 = cy * cell;
+    const w = mazeWalls[cy][cx], x0 = X(cx), y0 = Y(cy);
     if (w.n) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + cell, y0); }
     if (w.s) { ctx.moveTo(x0, y0 + cell); ctx.lineTo(x0 + cell, y0 + cell); }
     if (w.w) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + cell); }
@@ -958,36 +1036,42 @@ function drawMap() {
   for (const key of blockedCells) {
     if (!explored.has(key)) continue;
     const [cx, cy] = key.split(',').map(Number);
-    ctx.fillStyle = '#17130c';
-    ctx.fillRect(cx * cell, cy * cell, cell, cell);
-    ctx.strokeStyle = '#8a7a4c'; ctx.lineWidth = Math.max(1.5, cell * 0.12);
+    if (cx < ox - 1 || cy < oy - 1 || cx > ox + VIEW || cy > oy + VIEW) continue;
+    ctx.fillStyle = '#17130c'; ctx.fillRect(X(cx), Y(cy), cell, cell);
+    ctx.strokeStyle = '#a08a54'; ctx.lineWidth = Math.max(2, cell * 0.13);
     ctx.beginPath();
-    ctx.moveTo(cx * cell + 2, cy * cell + 2);
-    ctx.lineTo((cx + 1) * cell - 2, (cy + 1) * cell - 2);
-    ctx.moveTo((cx + 1) * cell - 2, cy * cell + 2);
-    ctx.lineTo(cx * cell + 2, (cy + 1) * cell - 2);
+    ctx.moveTo(X(cx) + 3, Y(cy) + 3); ctx.lineTo(X(cx + 1) - 3, Y(cy + 1) - 3);
+    ctx.moveTo(X(cx + 1) - 3, Y(cy) + 3); ctx.lineTo(X(cx) + 3, Y(cy + 1) - 3);
     ctx.stroke();
   }
-  // 出口/通道：探索到該格才標示
   const mark = (x, z, color, ch) => {
     const [cx, cy] = cellOf(x, z);
     if (!explored.has(cx + ',' + cy)) return;
+    if (cx < ox || cy < oy || cx > ox + VIEW || cy > oy + VIEW) return;
     ctx.fillStyle = color;
-    ctx.font = 'bold ' + Math.round(cell * 0.9) + 'px sans-serif';
+    ctx.font = 'bold ' + Math.round(cell * 0.95) + 'px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(ch, (cx + 0.5) * cell, (cy + 0.5) * cell);
+    ctx.fillText(ch, X(cx + 0.5), Y(cy + 0.5));
   };
   if (G.exitPos) mark(G.exitPos.x, G.exitPos.z, '#ffe9a8', '出');
   if (G.portals) for (const pt of G.portals) mark(pt.x, pt.z, '#9fd0ff', '？');
-  // 自己位置與朝向
+  for (const it of G.items)
+    if (it.kind === 'shortcut') mark(it.x, it.z, '#b8ffb8', '◇');
+  // 自己位置與朝向（放大箭頭）
   const half = GRID * CELL / 2;
-  const px = (playerPos.x + half) / CELL * cell, py = (playerPos.z + half) / CELL * cell;
+  const px = ((playerPos.x + half) / CELL - ox) * cell;
+  const py = ((playerPos.z + half) / CELL - oy) * cell;
   const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(px, py, Math.max(3, cell * 0.28), 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(px, py);
-  ctx.lineTo(px + fx * cell * 0.9, py + fz * cell * 0.9); ctx.stroke();
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(Math.atan2(fz, fx) + Math.PI / 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#7a5c10'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -cell * 0.85); ctx.lineTo(cell * 0.5, cell * 0.55);
+  ctx.lineTo(0, cell * 0.25); ctx.lineTo(-cell * 0.5, cell * 0.55);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
   $('map-title').textContent = cfg.name + ' · ' + cfg.sub + '（只顯示你走過的地方）';
 }
 function showBanner(text) {
@@ -1024,6 +1108,91 @@ function addItem(kind, x, z, mesh, label) {
   if (mesh) { mesh.position.x = x; mesh.position.z = z; scene.add(mesh); }
   G.items.push(it);
   return it;
+}
+
+/* 通道口外觀：只呈現下一層特徵、不寫名稱，玩家憑經驗選 */
+function buildChannelMesh(target) {
+  const g = new THREE.Group();
+  const M = (c, r, m) => new THREE.MeshStandardMaterial({ color:c, roughness:r === undefined ? 0.85 : r, metalness:m || 0 });
+  const box = (w,h,d,mat,x,y,z,rx,ry,rz) => { const mm=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    mm.position.set(x,y,z); if(rx)mm.rotation.x=rx; if(ry)mm.rotation.y=ry; if(rz)mm.rotation.z=rz; g.add(mm); return mm; };
+  const cyl = (r,h,mat,x,y,z,rx,rz) => { const mm=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,10),mat);
+    mm.position.set(x,y,z); if(rx)mm.rotation.x=rx; if(rz)mm.rotation.z=rz; g.add(mm); return mm; };
+  const dark = new THREE.Mesh(new THREE.PlaneGeometry(1.9,3.2),
+    new THREE.MeshBasicMaterial({ color:0x050403, side:THREE.DoubleSide }));
+  dark.position.set(0,1.6,0.02); g.add(dark);
+  if (target === '1') {          // 混凝土柱＋冷白光
+    box(0.55,3.6,0.55,M(0x8a8f94,0.95),-1.25,1.8,0.25); box(0.55,3.6,0.55,M(0x8a8f94,0.95),1.25,1.8,0.25);
+    box(0.59,0.45,0.59,M(0xc9a93c,0.8),-1.25,1.0,0.25); box(0.59,0.45,0.59,M(0xc9a93c,0.8),1.25,1.0,0.25);
+    box(3.1,0.4,0.5,M(0x7d8287,0.95),0,3.7,0.25);
+    const l=new THREE.PointLight(0xe8f4ff,15,11,1.8); l.position.set(0,3.1,1.1); g.add(l);
+    box(1.7,0.08,0.5,new THREE.MeshBasicMaterial({color:0xeaf6ff}),0,3.42,0.55);
+  } else if (target === '2') {   // 窄門＋管線＋蒸氣感
+    box(0.28,3.3,0.3,M(0x4a3820,0.9),-0.85,1.65,0.2); box(0.28,3.3,0.3,M(0x4a3820,0.9),0.85,1.65,0.2);
+    box(2.0,0.3,0.3,M(0x4a3820,0.9),0,3.35,0.2);
+    cyl(0.13,3.4,M(0x6a5138,0.55,0.55),-1.25,1.7,0.35); cyl(0.1,3.4,M(0x8a3324,0.6,0.4),1.25,1.7,0.35);
+    cyl(0.12,2.9,M(0x6a5138,0.55,0.55),0,3.75,0.35,0,Math.PI/2);
+    const steam=new THREE.Mesh(new THREE.PlaneGeometry(1.5,2.9),
+      new THREE.MeshBasicMaterial({color:0xd8e2e2,transparent:true,opacity:0.13,side:THREE.DoubleSide,depthWrite:false}));
+    steam.position.set(0,1.55,0.3); g.add(steam);
+    const l=new THREE.PointLight(0xffd9a0,9,9,1.8); l.position.set(0,2.6,1.0); g.add(l);
+  } else if (target === 'manila') {  // 橘色/米色牆通道
+    const wall=new THREE.Mesh(new THREE.PlaneGeometry(3.2,3.9),
+      new THREE.MeshStandardMaterial({color:0xd88a3c,roughness:0.95,side:THREE.DoubleSide}));
+    wall.position.set(0,1.95,-0.04); g.add(wall);
+    box(0.24,3.2,0.24,M(0x8a5a24,0.9),-1.05,1.6,0.18); box(0.24,3.2,0.24,M(0x8a5a24,0.9),1.05,1.6,0.18);
+    box(2.35,0.24,0.24,M(0x8a5a24,0.9),0,3.28,0.18);
+    const l=new THREE.PointLight(0xffb060,15,11,1.8); l.position.set(0,2.8,1.1); g.add(l);
+  } else if (target === '27') {  // 木質門框＋木板
+    for (let i=0;i<5;i++) box(0.55,3.7,0.14,M(i%2?0x8a6234:0x75522a,0.95),-1.45+i*0.72,1.85,-0.06);
+    box(0.3,3.3,0.3,M(0x543e22,0.9),-1.0,1.65,0.2); box(0.3,3.3,0.3,M(0x543e22,0.9),1.0,1.65,0.2);
+    box(2.3,0.3,0.3,M(0x543e22,0.9),0,3.4,0.2);
+    const l=new THREE.PointLight(0xffe0b0,10,9,1.8); l.position.set(0,2.7,1.0); g.add(l);
+  } else if (target === '13') {  // 玻璃溫室門＋植被
+    const glass=new THREE.Mesh(new THREE.PlaneGeometry(2.1,3.2),
+      new THREE.MeshBasicMaterial({color:0xcfe8d8,transparent:true,opacity:0.35,side:THREE.DoubleSide}));
+    glass.position.set(0,1.6,0.16); g.add(glass);
+    box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),-1.05,1.65,0.2); box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),1.05,1.65,0.2);
+    box(0.08,3.2,0.08,M(0x3a5a44,0.6,0.4),0,1.6,0.2); box(2.2,0.12,0.12,M(0x3a5a44,0.6,0.4),0,3.3,0.2);
+    for (let i=0;i<7;i++){ const leaf=new THREE.Mesh(new THREE.ConeGeometry(0.22,1.1,6),M(0x3e7a34,1));
+      leaf.position.set(-1.3+i*0.43,0.55,0.45); leaf.rotation.z=(i%3-1)*0.35; g.add(leaf); }
+    const l=new THREE.PointLight(0xd8ffd8,13,11,1.8); l.position.set(0,2.9,1.1); g.add(l);
+  } else {                        // 回到黃色房間
+    box(0.3,3.3,0.3,M(0x6a4a16,0.8),-1.05,1.65,0.2); box(0.3,3.3,0.3,M(0x6a4a16,0.8),1.05,1.65,0.2);
+    box(2.4,0.3,0.3,M(0x6a4a16,0.8),0,3.4,0.2);
+    const l=new THREE.PointLight(0xfff2b8,14,11,1.8); l.position.set(0,2.8,1.1); g.add(l);
+  }
+  return g;
+}
+/* 隱藏捷徑外觀：環境特徵提示、不標明去向 */
+function buildShortcutMesh(target) {
+  const g = new THREE.Group();
+  const M = (c,r,m) => new THREE.MeshStandardMaterial({ color:c, roughness:r===undefined?0.9:r, metalness:m||0 });
+  const box=(w,h,d,mat,x,y,z,rx,ry,rz)=>{const mm=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    mm.position.set(x,y,z); if(rx)mm.rotation.x=rx; if(ry)mm.rotation.y=ry; if(rz)mm.rotation.z=rz; g.add(mm); return mm;};
+  if (target === '27') {          // 木質樓梯間：木門框＋向下階梯＋木板牆
+    for (let i=0;i<4;i++) box(0.6,3.6,0.14,M(i%2?0x8a6234:0x6e4e28,0.95),-1.05+i*0.7,1.8,-0.05);
+    box(0.28,3.2,0.3,M(0x543e22,0.9),-0.95,1.6,0.2); box(0.28,3.2,0.3,M(0x543e22,0.9),0.95,1.6,0.2);
+    for (let i=0;i<4;i++) box(1.7,0.16,0.42,M(0x75522a,0.95),0,0.75-i*0.24,0.55+i*0.34);
+    const l=new THREE.PointLight(0xffd9a0,8,8,1.8); l.position.set(0,2.6,1.0); g.add(l);
+  } else if (target === '13') {   // 玻璃溫室門
+    const glass=new THREE.Mesh(new THREE.PlaneGeometry(1.9,3.1),
+      new THREE.MeshBasicMaterial({color:0xd8f0dc,transparent:true,opacity:0.4,side:THREE.DoubleSide}));
+    glass.position.set(0,1.55,0.14); g.add(glass);
+    box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),-0.98,1.6,0.18); box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),0.98,1.6,0.18);
+    box(2.1,0.14,0.14,M(0x3a5a44,0.6,0.4),0,3.2,0.18);
+    for (let i=0;i<5;i++){ const leaf=new THREE.Mesh(new THREE.ConeGeometry(0.2,1.0,6),M(0x3e7a34,1));
+      leaf.position.set(-0.9+i*0.45,0.5,0.42); leaf.rotation.z=(i%3-1)*0.3; g.add(leaf); }
+    const l=new THREE.PointLight(0xd8ffd8,11,10,1.8); l.position.set(0,2.7,1.0); g.add(l);
+  } else {                        // 虛空：地板破洞（黑洞＋撕裂地毯邊）
+    const hole=new THREE.Mesh(new THREE.CircleGeometry(1.25,22),
+      new THREE.MeshBasicMaterial({color:0x000000}));
+    hole.rotation.x=-Math.PI/2; hole.position.set(0,0.04,0.9); g.add(hole);
+    for (let i=0;i<9;i++){ const a=i/9*Math.PI*2;
+      box(0.5,0.06,0.34,M(0x8a7a3a,1),Math.cos(a)*1.3,0.08,0.9+Math.sin(a)*1.3,0,-a,0.25); }
+    box(1.6,0.1,0.5,M(0x6a5a34,1),0.4,0.35,0.1,0.5,0.3,0.15);  // 翹起的地板板
+  }
+  return g;
 }
 function buildWorld(seed, cfg) {
   cfg = cfg || levelCfg();
@@ -1066,30 +1235,76 @@ function buildWorld(seed, cfg) {
     const p = placeOnWall(minDist, 0, offset);
     return p;
   };
-  // 出口門（離出生點夠遠）
+  // 隱藏捷徑（不用滿碎片）：位置由固定格局種子決定、可學習；探索撞見直接前往
   {
-    const spot = placeOnWall(56, 0.24, 0.01, true);
-    const x = spot.x, z = spot.z;
-    G.exitPos = { x, z };
-    const g = new THREE.Group();
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.7, 3.1, 0.24),
-      new THREE.MeshStandardMaterial({ color:0x3a2c10, roughness:0.7 }));
-    frame.position.y = 1.55; g.add(frame);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.85, 0.14),
-      new THREE.MeshStandardMaterial({ color:0x6a4a16, roughness:0.55,
-        emissive:0x2a1c04, emissiveIntensity:0.7 }));
-    door.position.set(0, 1.43, 0.08); g.add(door);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3.0),
-      new THREE.MeshBasicMaterial({ color:0xfff2b8, transparent:true, opacity:0.16,
+    const srng = mulberry32(cfg.layoutSeed ^ 0x51ab3);
+    const candIdx = wallSegs.map((seg, i) => ({ seg, i })).filter(({ seg, i }) =>
+      !blockedSegs.has(i) && !blockedCells.has(cellOf(seg.x, seg.z).join(',')) &&
+      Math.hypot(seg.x - spawnX, seg.z - spawnZ) / CELL >= 28 &&
+      Math.abs(Math.abs(seg.x) - half) > 0.01 && Math.abs(Math.abs(seg.z) - half) > 0.01);
+    for (let i = candIdx.length - 1; i > 0; i--) {
+      const j = (srng() * (i + 1)) | 0;
+      [candIdx[i], candIdx[j]] = [candIdx[j], candIdx[i]];
+    }
+    const picked = [];
+    for (const c of candIdx) {
+      if (picked.length >= 3) break;
+      if (picked.some(q => Math.hypot(q.seg.x - c.seg.x, q.seg.z - c.seg.z) / CELL < 26)) continue;
+      picked.push(c);
+    }
+    const targets = ['27', 'void', '13'];
+    picked.forEach(({ seg, i }, k) => {
+      usedSegs.add(i);
+      const side = srng() < 0.5 ? 1 : -1;
+      const nx = seg.rot === 1 ? side : 0, nz = seg.rot === 0 ? side : 0;
+      const rotY = Math.atan2(nx, nz);
+      const target = targets[k];
+      const off = target === 'void' ? 0.35 : 0.42;
+      const x = seg.x + nx * off, z = seg.z + nz * off;
+      const g = buildShortcutMesh(target);
+      g.rotation.y = rotY;
+      const label = target === '27' ? '木質樓梯間' : target === '13' ? '玻璃門' : '地板破洞';
+      const it = addItem('shortcut', x, z, g, label);
+      it.target = target;
+      if (target !== 'void') addPropBox(x, z, rotY, 2.1, 0.5, 0, 3.3);
+    });
+  }
+  // 出口房間（離出生點夠遠）：集滿碎片後引導至此，三條通道憑特徵選下一層
+  {
+    const spot = placeOnWall(56, 0.3, 0.01, true);
+    G.exitPos = { x:spot.x, z:spot.z };
+    const tx = Math.cos(spot.rotY), tz = -Math.sin(spot.rotY);   // local +x 方向
+    const nx = Math.sin(spot.rotY), nz = Math.cos(spot.rotY);    // local +z（面向房間）
+    // 房間背牆與引導光柱
+    const back = new THREE.Group();
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(15, WALL_H, 0.3),
+      new THREE.MeshStandardMaterial({ color:0x2e2410, roughness:0.95 }));
+    backWall.position.y = WALL_H / 2; back.add(backWall);
+    const sign = textSprite('出口房間', '#ffe9a8', 3.2);
+    sign.position.set(0, 3.9, 0.3); back.add(sign);
+    back.rotation.y = spot.rotY;
+    back.position.set(spot.x - nx * 0.3, 0, spot.z - nz * 0.3);
+    scene.add(back); G.items.push({ id:G.items.length, kind:'decor', x:spot.x, z:spot.z, mesh:back, taken:true });
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.7, WALL_H, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color:0xfff2b8, transparent:true, opacity:0,
         blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide }));
-    glow.position.set(0, 1.5, 0.22); g.add(glow);
-    const sign = textSprite('出口 EXIT', '#ffe9a8', 1.9);
-    sign.position.set(0, 3.45, 0.2); g.add(sign);
-    const light = new THREE.PointLight(0xffe9a8, 16, 13, 1.8);
-    light.position.set(0, 2.6, 1.2); g.add(light);
-    g.rotation.y = spot.rotY;
-    addPropBox(x, z, spot.rotY, 1.7, 0.30, 0, 3.1);   // 門框 1.7 寬，含門扇凸出
-    addItem('exit', x, z, g, '出口門');
+    beacon.position.set(spot.x + nx * 2.2, WALL_H / 2, spot.z + nz * 2.2);
+    scene.add(beacon);
+    G.exitBeacon = beacon;
+    G.items.push({ id:G.items.length, kind:'decor', x:beacon.position.x, z:beacon.position.z, mesh:beacon, taken:true });
+    const offsets = [-4.6, 0, 4.6];
+    cfg.exits.forEach((target, k) => {
+      const x = spot.x + tx * offsets[k], z = spot.z + tz * offsets[k];
+      const g = buildChannelMesh(target);
+      g.rotation.y = spot.rotY;
+      const it = addItem('channel', x, z, g, '通道');
+      it.target = target;
+      addPropBox(x, z, spot.rotY, 2.6, 0.6, 0, 3.6);
+    });
+    const light = new THREE.PointLight(0xffe9a8, 18, 16, 1.8);
+    light.position.set(spot.x + nx * 2.5, 3.2, spot.z + nz * 2.5);
+    scene.add(light);
+    G.items.push({ id:G.items.length, kind:'decor', x:light.position.x, z:light.position.z, mesh:light, taken:true });
   }
   // 杏仁水 ×9、彈藥箱 ×9
   for (let i = 0; i < (cfg.hasEntities ? 60 : 70); i++) {
@@ -1372,7 +1587,7 @@ function endGame(won, desc, gradeOverride) {
   $('death-kills').textContent = G.kills;
   let grade = gradeOverride || '-';
   if (!gradeOverride) {
-    const score = G.levelTotal * 500 + G.totalShards * 100 + G.kills * 40 - G.elapsed * 0.4 + G.sanity;
+    const score = G.depth * 500 + G.totalShards * 100 + G.kills * 40 - G.elapsed * 0.4 + G.sanity;
     grade = score > 2200 ? 'S' : score > 1500 ? 'A' : score > 900 ? 'B' : 'C';
   }
   $('death-grade').textContent = grade;
@@ -1538,9 +1753,9 @@ function updateHUD() {
   const cfg = levelCfg();
   $('hud-level').textContent = cfg.name + ' · ' + cfg.sub + (G.cycle ? ' · 第 ' + (G.cycle + 1) + ' 輪' : '');
   $('hud-objective').textContent = G.shards >= G.shardsNeed
-    ? '碎片集滿——找到出口門前往下一層！'
-    : cfg.hasEntities ? '擊退精英/Boss 或完成事件取得碎片（M 開地圖）'
-                      : '這一層沒有實體：完成事件取得碎片（M 開地圖）';
+    ? '碎片集滿——跟著箭頭引導前往出口房間，選一條通道！'
+    : cfg.hasEntities ? '擊退精英/Boss 或完成事件取得碎片·全隊共享（M 開地圖）'
+                      : '這一層沒有實體：完成事件取得碎片·全隊共享（M 開地圖）';
   const pct = clamp(G.hp / G.maxHp * 100, 0, 100);
   $('hp-bar').style.width = pct + '%';
   $('hp-bar').className = G.hp < 30 ? 'low' : '';
@@ -1639,14 +1854,37 @@ function allPlayerPositions() {
         list.push({ slot:pl.slot, x:pl.x, z:pl.z, downed:pl.downed, local:false });
   return list;
 }
+
+/* 集滿引導：箭頭指向出口房間＋光柱亮起＋嗡鳴變強（不標地圖） */
+function updateGuide(dt) {
+  const arrow = $('guide-arrow');
+  const full = G.shards >= G.shardsNeed && G.exitPos && G.state === 'playing';
+  if (G.exitBeacon)
+    G.exitBeacon.material.opacity += ((full ? 0.32 + Math.sin(G.time * 3) * 0.1 : 0) -
+      G.exitBeacon.material.opacity) * Math.min(1, dt * 3);
+  if (!arrow) return;
+  if (!full || G.downed) { arrow.classList.add('hidden'); return; }
+  const dx = G.exitPos.x - playerPos.x, dz = G.exitPos.z - playerPos.z;
+  const dist = Math.hypot(dx, dz);
+  const bearing = Math.atan2(-dx, -dz);           // 目標方位（與 yaw 同系）
+  let rel = bearing - G.yaw;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  arrow.classList.remove('hidden');
+  arrow.style.transform = 'translateX(-50%) rotate(' + (-rel) + 'rad)';
+  arrow.textContent = '▲ 出口房間 ' + Math.round(dist) + 'm';
+  G.guideT -= dt;
+  if (G.guideT <= 0) { G.guideT = 4; AudioSys.tone(196, 0.5, 0.06, 'sine', 220); }
+}
 function updateGame(dt) {
   gunGroup.visible = !G.downed;
   G.elapsed = (performance.now() - G.startTime) / 1000;
   // 移動（倒地不能動）
   const sprint = G.keys['ShiftLeft'] || G.keys['ShiftRight'] || G.sprintTouch;
-  const speed = G.downed ? 0 : sprint ? 6.4 : 4.3;
-  let mx = (G.keys['KeyD'] ? 1 : 0) - (G.keys['KeyA'] ? 1 : 0) + G.joyX;
-  let mz = (G.keys['KeyS'] ? 1 : 0) - (G.keys['KeyW'] ? 1 : 0) + G.joyY;
+  const speed = (G.downed ? 0 : sprint ? 6.4 : 4.3) * (IS_TOUCH && (G.joyX || G.joyY) ? 1.18 : 1);
+  const joyCurve = v => Math.sign(v) * Math.pow(Math.abs(v), 0.72);  // 搖桿手感：小推也有速度
+  let mx = (G.keys['KeyD'] ? 1 : 0) - (G.keys['KeyA'] ? 1 : 0) + joyCurve(G.joyX);
+  let mz = (G.keys['KeyS'] ? 1 : 0) - (G.keys['KeyW'] ? 1 : 0) + joyCurve(G.joyY);
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
   const sin = Math.sin(G.yaw), cos = Math.cos(G.yaw);
@@ -1655,6 +1893,7 @@ function updateGame(dt) {
   collide(playerPos, 0.42);
   revealAround(playerPos.x, playerPos.z);   // 地圖迷霧：只記自己走過的地方
   if (G.mapOpen) drawMap();
+  updateGuide(dt);
   // 非歐幾里得通道：走進開口，從地圖另一側對應位置出來（保持朝向）
   G.portalCd -= dt;
   if (G.portalCd <= 0 && G.portals) {
@@ -2015,8 +2254,11 @@ function updateInteractPrompt() {
   G.interactTarget = it;
   if (!it) { prompt.classList.add('hidden'); touchBtn.classList.add('hidden'); return; }
   let label = it.label;
-  if (it.kind === 'exit')
-    label = G.shards >= G.shardsNeed ? '出口門（碎片足夠）' : '出口門（需要 ' + G.shardsNeed + ' 枚碎片，目前 ' + G.shards + '）';
+  if (it.kind === 'channel')
+    label = G.shards >= G.shardsNeed ? '走進這條通道（憑特徵選下一層）'
+      : '通道（需要集滿 ' + G.shardsNeed + ' 枚碎片，目前 ' + G.shards + '）';
+  else if (it.kind === 'shortcut')
+    label = it.label + '（隱藏入口，不用集滿碎片）';
   prompt.textContent = (IS_TOUCH ? '點「互動」：' : '按 E：') + label;
   prompt.classList.remove('hidden');
   if (IS_TOUCH) touchBtn.classList.remove('hidden');
@@ -2040,19 +2282,30 @@ function hostInteract(it, bySlot) {
   if (!it || it.taken) return;
   const byLocal = !MP.active || bySlot === MP.mySlot;
   const give = msg => { if (byLocal) showMessage(msg); };
-  if (it.kind === 'exit') {
-    if (G.shards < G.shardsNeed) {
-      const msg = '門紋絲不動。還需要 ' + (G.shardsNeed - G.shards) + ' 枚記憶碎片。';
-      if (byLocal) showMessage(msg);
-      else mpSendToSlot(bySlot, { t:'msg', text:msg });
+  if (it.kind === 'channel' || it.kind === 'shortcut') {
+    if (it.kind === 'channel' && G.shards < G.shardsNeed) {
+      const msg = '通道紋絲不動。還需要 ' + (G.shardsNeed - G.shards) + ' 枚記憶碎片（全隊共享）。';
+      if (byLocal) showMessage(msg); else mpSendToSlot(bySlot, { t:'msg', text:msg });
       AudioSys.door();
       return;
     }
-    // 集滿碎片開門：前往下一個層級（多人全隊同步）
-    AudioSys.door();
-    if (MP.active && MP.isHost)
-      mpBroadcast({ t:'level', level:G.levelTotal + 1, seed:G.seed });
-    loadLevel(G.levelTotal + 1, false);
+    // 多人：全隊到齊才傳送，避免丟下隊友
+    if (MP.active && MP.isHost) {
+      const alive = allPlayerPositions().filter(pl => !pl.downed);
+      const far = alive.filter(pl => Math.hypot(pl.x - it.x, pl.z - it.z) > 22);
+      if (far.length) {
+        const msg = '等隊友到齊再一起走（還有 ' + far.length + ' 人不在附近）。';
+        if (byLocal) showMessage(msg); else mpSendToSlot(bySlot, { t:'msg', text:msg });
+        return;
+      }
+    }
+    AudioSys.door(); AudioSys.anomaly(); flickerOverlay();
+    if (it.target === 'void') {
+      showMessage('你墜入了虛空……');
+      travelTo('0', { voidFall:true });
+    } else {
+      travelTo(it.target, {});
+    }
     return;
   }
   // 事件碎片：標記的事件完成時給一枚碎片（無實體層的主要來源）
@@ -2065,7 +2318,7 @@ function hostInteract(it, bySlot) {
     else mpSendToSlot(bySlot, { t:'shardGot', shards:G.shards });
     if (MP.active && MP.isHost)
       mpBroadcast({ t:'msg', text:'事件完成，獲得一枚記憶碎片（' + G.shards + '/' + G.shardsNeed + '）' });
-    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——找到出口門，前往下一層！');
+    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——跟著引導箭頭前往出口房間！');
   };
   if (it.kind === 'fakedoor') {
     if (it.used) { give('門後只有牆。'); return; }
@@ -2126,7 +2379,7 @@ function hostInteract(it, bySlot) {
     else mpSendToSlot(bySlot, { t:'shardGot', shards:G.shards });
     if (MP.active && MP.isHost)
       mpBroadcast({ t:'itemTaken', id:it.id, shards:G.shards });
-    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——找到出口門，前往下一層！');
+    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——跟著引導箭頭前往出口房間！');
   } else if (it.kind === 'almond') {
     if (byLocal) { G.almond++; give('撿到杏仁水（共 ' + G.almond + ' 瓶，按 Q 飲用）'); }
     else mpSendToSlot(bySlot, { t:'give', kind:'almond', text:'撿到杏仁水（按 Q 飲用）' });
@@ -2370,9 +2623,9 @@ document.addEventListener('contextmenu', e => e.preventDefault());
         if (d > max) { dx *= max / d; dy *= max / d; }
         knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
         G.joyX = dx / max; G.joyY = dy / max;
-        G.sprintTouch = d > max * 0.92;
+        G.sprintTouch = d > max * 0.78;   // 搖桿滿推更容易衝刺
       } else if (t.identifier === lookId && G.state === 'playing') {
-        const s = 0.0042 * settings.sens;
+        const s = 0.0064 * settings.sens;   // 手機拖曳轉向靈敏度提高
         G.yaw -= (t.clientX - lastX) * s;
         G.pitch += (settings.invertY ? (t.clientY - lastY) : -(t.clientY - lastY)) * s;
         G.pitch = clamp(G.pitch, -1.45, 1.45);
@@ -2756,7 +3009,8 @@ function mpGuestOnData(data) {
     renderTeammates();
   } else if (data.t === 'level') {
     G.seed = data.seed;
-    loadLevel(data.level, false);   // 全隊同步進下一層；迷霧各自重置不同步
+    loadLevel(data.levelId, false, { depth:data.depth, voidFall:!!data.voidFall,
+      keepShards:!!data.voidFall });   // 全隊同步；迷霧各自重置不同步
     playerPos.x += (MP.mySlot - 1) * 1.6;
     playerPos.z += (MP.mySlot - 1) * 1.6;
   } else if (data.t === 'win') {
