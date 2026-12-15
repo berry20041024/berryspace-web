@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>後室 Level 0 — 黃色房間探索</title>
 <meta name="description" content="3D 第一人稱探索：在後室 Level 0 的黃色房間迷宮中收集記憶碎片、躲避實體，找到出口。">
-<link rel="stylesheet" href="style.css?v=20261216h">
+<link rel="stylesheet" href="style.css?v=20261216i">
 </head>
 <body>
 <canvas id="game-canvas"></canvas>
@@ -36,7 +36,7 @@
       <button id="btn-settings" class="menu-btn">設定</button>
     </nav>
     <p class="menu-loadout" id="menu-loadout"></p>
-    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · E 互動 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
+    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · E 互動 · M 地圖 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
     <p class="menu-controls">材質：ambientCG（CC0）· 引擎：Three.js（MIT）· 詳見 CREDITS.md</p>
   </div>
 </section>
@@ -45,7 +45,7 @@
 <section id="screen-mode" class="screen hidden">
   <div class="menu-box wide">
     <h2 class="pause-title">選擇模式</h2>
-    <p class="menu-desc">在 Level 0 自由探索，收集至少 5 枚記憶碎片，再找到出口門離開。</p>
+    <p class="menu-desc">逐層探索後室：擊退精英與 Boss、完成事件集滿記憶碎片，開出口門前往下一層。按 M 看地圖（只顯示你走過的地方）。</p>
     <div class="mode-row">
       <button id="btn-single" class="mode-card"><span class="mode-name">單人遊玩</span><span class="mode-desc">獨自走進黃色房間。安靜、迷失、自己想辦法出去。</span></button>
       <button id="btn-multi" class="mode-card"><span class="mode-name">多人遊玩</span><span class="mode-desc">2–4 人合作探索。創房間分享代碼，或輸入代碼加入朋友。</span></button>
@@ -137,7 +137,9 @@
 <div id="hud" class="hidden">
   <div id="crosshair"><span class="ch t"></span><span class="ch b"></span><span class="ch l"></span><span class="ch r"></span><span class="ch dot"></span></div>
   <div id="hitmarker"></div>
+  <div id="level-banner" class="hidden"></div>
   <div id="hud-top">
+    <div class="hud-chip" id="hud-level">Level 0 · 黃色房間</div>
     <div class="hud-chip">記憶碎片 <b id="hud-shards">0 / 5</b></div>
     <div class="hud-chip" id="hud-objective">探索 Level 0，尋找碎片與出口</div>
   </div>
@@ -168,6 +170,14 @@
   <button id="btn-touch-jump">跳躍</button>
   <button id="btn-touch-pause">暫停</button>
   <button id="btn-touch-interact" class="hidden">互動</button>
+  <button id="btn-touch-map">地圖</button>
+</div>
+
+<!-- 地圖迷霧（M 開關，只顯示自己走過的區域） -->
+<div id="map-overlay" class="hidden">
+  <div id="map-title">Level 0</div>
+  <canvas id="map-canvas" width="640" height="640"></canvas>
+  <div id="map-hint">M / Esc 關閉地圖 · 地圖只記錄你走過的地方</div>
 </div>
 
 <!-- 暫停 -->
@@ -190,7 +200,8 @@
     <p class="menu-desc" id="end-desc">黃色房間依舊寂靜，彷彿什麼都沒發生過。</p>
     <div class="death-stats">
       <div><span>探索時間</span><b id="death-time">0:00</b></div>
-      <div><span>記憶碎片</span><b id="death-shards">0</b></div>
+      <div><span>到達層級</span><b id="death-level">Level 0</b></div>
+      <div><span>記憶碎片（總）</span><b id="death-shards">0</b></div>
       <div><span>擊退實體</span><b id="death-kills">0</b></div>
       <div><span>評級</span><b id="death-grade">-</b></div>
     </div>
@@ -203,7 +214,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="textures.js?v=20261216h"></script>
-<script src="script.js?v=20261216h"></script>
+<script src="textures.js?v=20261216i"></script>
+<script src="script.js?v=20261216i"></script>
 </body>
 </html>

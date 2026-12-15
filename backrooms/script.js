@@ -37,6 +37,36 @@ const ENEMY_TYPES = {
   hound:    { name:'獵犬', hp:55,  speed:4.3, damage:10, score:100, radius:0.5,  range:1.5, atkCd:0.7 },
   smiler:   { name:'笑面人', hp:90, speed:1.7, damage:14, score:250, radius:0.5, range:11, atkCd:2.2, ranged:true }
 };
+/* 層級：格局固定（layoutSeed 固定種子，玩家可背地圖），
+   碎片來源/實體/事件位置每次隨機（run seed，多人由房主同步）。
+   Level 1 是沒有實體的層級，碎片全靠事件。 */
+const LEVELS = [
+  { name:'Level 0', sub:'黃色房間', layoutSeed:20261216, need:5, hasEntities:true,
+    openRate:0.42, rooms:12, normal:7, elite:4, miniboss:1, boss:1, eventShards:3,
+    types:['bacteria','hound','bacteria','hound','smiler'],
+    bg:0x2a2105, fog:0x3a2f0a, fogD:0.024, wallTint:0xffffff, floorTint:0xffffff, ceilTint:0xffffff,
+    hemiSky:0xfff2c0, hemiGround:0x4a3a10, hemiI:0.85, amb:0xffe9a8, ambI:0.35, panel:0xfff6cf,
+    portals:[[[0,9],[39,29]],[[29,0],[9,39]]] },
+  { name:'Level 1', sub:'混凝土停車場', layoutSeed:71120261, need:6, hasEntities:false,
+    openRate:0.5, rooms:16, normal:0, elite:0, miniboss:0, boss:0, eventShards:12,
+    types:[], pillars:true,
+    bg:0x0d0f10, fog:0x14181a, fogD:0.028, wallTint:0x8a8f94, floorTint:0x555a5e, ceilTint:0x6a6e72,
+    hemiSky:0xcfd8dc, hemiGround:0x22282a, hemiI:0.55, amb:0xb8c4c8, ambI:0.22, panel:0xe8f2f2,
+    portals:[[[0,29],[39,9]],[[9,0],[29,39]]] },
+  { name:'Level 2', sub:'維修通道', layoutSeed:22261216, need:6, hasEntities:true,
+    openRate:0.16, rooms:6, normal:7, elite:5, miniboss:1, boss:1, eventShards:3,
+    types:['hound','smiler','hound','bacteria','smiler'],
+    bg:0x0a0806, fog:0x171008, fogD:0.036, wallTint:0x9a7a5c, floorTint:0x6a5a48, ceilTint:0x7a6a58,
+    hemiSky:0xffe0b0, hemiGround:0x2a1a08, hemiI:0.5, amb:0xffd9a0, ambI:0.18, panel:0xffe2b0,
+    pipes:true,
+    portals:[[[0,18],[39,20]],[[18,0],[20,39]]] }
+];
+const RANK = {
+  normal:  { label:'',       hp:1,   dmg:1,   speed:1,    scale:1,    shards:0, glow:0x000000, glowI:0 },
+  elite:   { label:'精英',   hp:3.2, dmg:1.5, speed:1.08, scale:1.35, shards:1, glow:0xff7722, glowI:0.55 },
+  miniboss:{ label:'小 Boss', hp:7,  dmg:2,   speed:0.95, scale:1.7,  shards:1, glow:0xbb44ff, glowI:0.7 },
+  boss:    { label:'大 Boss', hp:14, dmg:2.6, speed:0.88, scale:2.1,  shards:2, glow:0xff2244, glowI:0.9 }
+};
 
 /* ---------------- 設定 / 裝備（localStorage） ---------------- */
 function loadJSON(key, fallback) {
@@ -206,7 +236,7 @@ function loadTex(url, rx, ry) {
   t.anisotropy = 4;
   return t;
 }
-const CELL = 5.2, GRID = 22, WALL_H = 4.6;   // 大格子 + 高天花板：大房間感
+const CELL = 5.2, GRID = 40, WALL_H = 4.6;   // 40×40 格 ≈ 208m 見方，探索距離足夠   // 大格子 + 高天花板：大房間感
 const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
 const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
 const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
@@ -214,8 +244,10 @@ const wallMat = new THREE.MeshStandardMaterial({ map:wallTex, roughness:0.94 });
 const floorMat = new THREE.MeshStandardMaterial({ map:carpetTex, roughness:1 });
 const ceilMat = new THREE.MeshStandardMaterial({ map:ceilTex, roughness:0.95 });
 
-scene.add(new THREE.HemisphereLight(0xfff2c0, 0x4a3a10, 0.85));
-scene.add(new THREE.AmbientLight(0xffe9a8, 0.35));
+const hemiLight = new THREE.HemisphereLight(0xfff2c0, 0x4a3a10, 0.85);
+scene.add(hemiLight);
+const ambLight = new THREE.AmbientLight(0xffe9a8, 0.35);
+scene.add(ambLight);
 const poolLights = [];
 for (let i = 0; i < 6; i++) {
   const p = new THREE.PointLight(0xfff0b8, 20, 24, 1.8);
@@ -228,9 +260,19 @@ flashlight.target.position.set(0, 0, -6);
 camera.add(flashlight.target);
 
 /* ---------------- 迷宮生成 ---------------- */
-let mazeGroup = null, wallBoxes = [], propBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [];
-function generateMaze(seed) {
+let mazeGroup = null, wallBoxes = [], propBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [], mazeWalls = null;
+let blockedSegs = new Set(), blockedCells = new Set();  // 封堵區（固定格局，多人同圖）
+function generateMaze(seed, cfg) {
+  cfg = cfg || LEVELS[0];
   rng = mulberry32(seed || 12345);
+  // 層級氛圍：背景/霧/材質色調/燈光
+  scene.background.setHex(cfg.bg);
+  scene.fog.color.setHex(cfg.fog); scene.fog.density = cfg.fogD;
+  wallMat.color.setHex(cfg.wallTint); floorMat.color.setHex(cfg.floorTint);
+  ceilMat.color.setHex(cfg.ceilTint);
+  hemiLight.color.setHex(cfg.hemiSky); hemiLight.groundColor.setHex(cfg.hemiGround);
+  hemiLight.intensity = cfg.hemiI;
+  ambLight.color.setHex(cfg.amb); ambLight.intensity = cfg.ambI;
   if (mazeGroup) { scene.remove(mazeGroup); }
   mazeGroup = new THREE.Group();
   wallBoxes = []; propBoxes = []; lightPanels = []; flickerPanels = [];
@@ -254,8 +296,8 @@ function generateMaze(seed) {
   }
   // 大量打通內牆：寬走廊、少死路，空間開闊（外圈邊界保留）
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
-    if (x < GRID - 1 && rng() < 0.42) { walls[y][x].e = false; walls[y][x + 1].w = false; }
-    if (y < GRID - 1 && rng() < 0.42) { walls[y][x].s = false; walls[y + 1][x].n = false; }
+    if (x < GRID - 1 && rng() < cfg.openRate) { walls[y][x].e = false; walls[y][x + 1].w = false; }
+    if (y < GRID - 1 && rng() < cfg.openRate) { walls[y][x].s = false; walls[y + 1][x].n = false; }
   }
   // 挖出數間大房間（2×2 ~ 4×3 格全打通）
   const carveRoom = (rx, ry, rw, rh) => {
@@ -264,11 +306,12 @@ function generateMaze(seed) {
       if (y < ry + rh - 1) { walls[y][x].s = false; walls[y + 1][x].n = false; }
     }
   };
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < cfg.rooms; i++) {
     const rw = 2 + ((rng() * 3) | 0), rh = 2 + ((rng() * 2) | 0);
     carveRoom((rng() * (GRID - rw)) | 0, (rng() * (GRID - rh)) | 0, rw, rh);
   }
   carveRoom(0, 0, 3, 3);   // 出生區保證開闊，不被牆包住
+  mazeWalls = walls;       // 供地圖迷霧繪製（固定格局）
   const half = GRID * CELL / 2;
   const segs = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
@@ -298,7 +341,7 @@ function generateMaze(seed) {
   ceil.rotation.x = Math.PI / 2; ceil.position.y = WALL_H; mazeGroup.add(ceil);
   // 日光燈面板
   const panelGeo = new THREE.BoxGeometry(2.3, 0.07, 0.7);
-  const panelMat = new THREE.MeshBasicMaterial({ color:0xfff6cf });
+  const panelMat = new THREE.MeshBasicMaterial({ color:cfg.panel });
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
     if ((x + y) % 2 === 0 && rng() < 0.85)
@@ -315,12 +358,231 @@ function generateMaze(seed) {
   for (let i = 0; i < 10; i++) {
     const p = spots[(rng() * spots.length) | 0];
     const mesh = new THREE.Mesh(panelGeo,
-      new THREE.MeshBasicMaterial({ color:0xfff6cf }));
+      new THREE.MeshBasicMaterial({ color:cfg.panel }));
     mesh.position.set(p[0], WALL_H - 0.09, p[1]);
     mazeGroup.add(mesh);
     flickerPanels.push({ mesh, phase:rng() * 100 });
   }
+  // Level 1 混凝土柱子 / Level 2 管線（固定格局的一部分，種子決定位置）
+  if (cfg.pillars) {
+    const pillarMat = new THREE.MeshStandardMaterial({ color:0x7d8287, roughness:0.95 });
+    const bandMat = new THREE.MeshStandardMaterial({ color:0xc9a93c, roughness:0.8 });
+    const spotsP = [];
+    for (let y = 2; y < GRID - 1; y += 3) for (let x = 2; x < GRID - 1; x += 3)
+      spotsP.push(cellCenter(x, y));
+    const pillars = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.9, WALL_H, 0.9), pillarMat, spotsP.length);
+    const bands = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.94, 0.5, 0.94), bandMat, spotsP.length);
+    const pm = new THREE.Matrix4();
+    spotsP.forEach(([px, pz], i) => {
+      pm.makeTranslation(px, WALL_H / 2, pz); pillars.setMatrixAt(i, pm);
+      pm.makeTranslation(px, 1.1, pz); bands.setMatrixAt(i, pm);
+      propBoxes.push({ minX:px - 0.45, maxX:px + 0.45, minZ:pz - 0.45, maxZ:pz + 0.45, minY:0, maxY:WALL_H });
+    });
+    mazeGroup.add(pillars); mazeGroup.add(bands);
+  }
+  if (cfg.pipes) {
+    const pipeMat = new THREE.MeshStandardMaterial({ color:0x6a5138, roughness:0.6, metalness:0.55 });
+    const pipeMat2 = new THREE.MeshStandardMaterial({ color:0x8a3324, roughness:0.65, metalness:0.4 });
+    let placed = 0;
+    for (const seg of wallSegs) {
+      if (placed >= 26 || rng() < 0.72) continue;
+      if (Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01) continue;
+      placed++;
+      const nx = seg.rot === 1 ? 1 : 0, nz = seg.rot === 0 ? 1 : 0;
+      for (let k = 0; k < 2; k++) {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11 - k * 0.03, 0.11 - k * 0.03, CELL, 8),
+          k ? pipeMat2 : pipeMat);
+        pipe.position.set(seg.x + nx * 0.32, 3.55 - k * 0.3, seg.z + nz * 0.32);
+        pipe.rotation.z = seg.rot === 0 ? Math.PI / 2 : 0;
+        pipe.rotation.x = seg.rot === 1 ? Math.PI / 2 : 0;
+        mazeGroup.add(pipe);
+      }
+    }
+  }
+  /* ---- 邊界與死路封堵：多種形式，依層級風格，都有 hitbox ----
+     位置由固定格局種子決定（多人同圖）；只堵邊界牆面與死路格，
+     不封必要通路（出生/出口/環繞通道仍可達）。 */
+  blockedSegs = new Set(); blockedCells = new Set();
+  {
+    const kindsByLevel = cfg.pillars
+      ? ['collapse', 'shutter', 'furniture', 'damp']
+      : cfg.pipes
+        ? ['collapse', 'boards', 'shutter', 'damp']
+        : ['collapse', 'furniture', 'boards', 'damp'];
+    const portalPts = [];
+    cfg.portals.flat().forEach(([cx, cy]) => {
+      const [px, pz] = cellCenter(cx, cy);
+      portalPts.push([cx === 0 ? -half : cx === GRID - 1 ? half : px,
+                      cy === 0 ? -half : cy === GRID - 1 ? half : pz]);
+    });
+    const nearPortal = (x, z) => portalPts.some(([px, pz]) =>
+      Math.hypot(px - x, pz - z) < CELL * 1.2);
+    let kindIdx = 0;
+    const nextKind = () => kindsByLevel[(kindIdx++) % kindsByLevel.length];
+    // 邊界封堵：挑間隔開的邊界牆段
+    const boundary = wallSegs.map((seg, i) => ({ seg, i })).filter(({ seg }) =>
+      (Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01) &&
+      !nearPortal(seg.x, seg.z));
+    for (let i = boundary.length - 1; i > 0; i--) {
+      const j = (rng() * (i + 1)) | 0;
+      [boundary[i], boundary[j]] = [boundary[j], boundary[i]];
+    }
+    const chosenB = [];
+    for (const cand of boundary) {
+      if (chosenB.length >= 20) break;
+      if (chosenB.some(c => Math.hypot(c.seg.x - cand.seg.x, c.seg.z - cand.seg.z) < CELL * 2.2)) continue;
+      chosenB.push(cand);
+    }
+    for (const { seg, i } of chosenB) {
+      blockedSegs.add(i);
+      let nx = 0, nz = 0;
+      if (seg.rot === 1) nx = seg.x < 0 ? 1 : -1; else nz = seg.z < 0 ? 1 : -1;
+      const bx = seg.x + nx * 0.75, bz = seg.z + nz * 0.75;
+      const rotY = Math.atan2(nx, nz);
+      const mesh = buildBlockage(nextKind(), cfg);
+      mesh.position.set(bx, 0, bz); mesh.rotation.y = rotY;
+      mazeGroup.add(mesh);
+      addPropBox(bx, bz, rotY, CELL * 0.92, 1.2, 0, WALL_H);
+    }
+    // 死路封堵：只有一個開口的格子（葉節點，堵住不影響通路）
+    const portalCells = new Set(cfg.portals.flat().map(([cx, cy]) => cx + ',' + cy));
+    const deadEnds = [];
+    for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
+      if (x <= 2 && y <= 2) continue;                       // 出生區
+      if (portalCells.has(x + ',' + y)) continue;
+      const w = walls[y][x];
+      const open = [!w.n, !w.s, !w.e, !w.w].filter(Boolean).length;
+      if (open === 1) deadEnds.push([x, y, w]);
+    }
+    for (let i = deadEnds.length - 1; i > 0; i--) {
+      const j = (rng() * (i + 1)) | 0;
+      [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
+    }
+    let placedDead = 0;
+    for (const [cx, cy, w] of deadEnds) {
+      if (placedDead >= 12) break;
+      if ([...blockedCells].some(k => {
+        const [bx, by] = k.split(',').map(Number);
+        return Math.abs(bx - cx) + Math.abs(by - cy) < 4;
+      })) continue;
+      placedDead++;
+      blockedCells.add(cx + ',' + cy);
+      const [ccx, ccz] = cellCenter(cx, cy);
+      // 朝向唯一開口，堆在死路深處
+      const ox = !w.e ? 1 : !w.w ? -1 : 0, oz = !w.s ? 1 : !w.n ? -1 : 0;
+      const bx = ccx - ox * 0.7, bz = ccz - oz * 0.7;
+      const rotY = Math.atan2(ox, oz);
+      const mesh = buildBlockage(nextKind(), cfg);
+      mesh.position.set(bx, 0, bz); mesh.rotation.y = rotY;
+      mesh.scale.setScalar(1.25);
+      mazeGroup.add(mesh);
+      propBoxes.push({ minX:bx - 2.3, maxX:bx + 2.3, minZ:bz - 2.3, maxZ:bz + 2.3,
+        minY:0, maxY:WALL_H });
+    }
+  }
   scene.add(mazeGroup);
+}
+/* 封堵模型（程式生成幾何堆疊）：collapse 塌天花板 / furniture 傢俱堆 /
+   boards 木板釘死 / shutter 鐵捲門半落 / damp 積水潮牆。
+   local +z 為正面（面向房間），寬約 4.4m、深約 1.1m。 */
+function buildBlockage(kind, cfg) {
+  const g = new THREE.Group();
+  const M = (color, rough, metal) => new THREE.MeshStandardMaterial(
+    { color, roughness:rough === undefined ? 0.9 : rough, metalness:metal || 0 });
+  const box = (w, h, d, mat, x, y, z, rx, ry, rz) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx; if (ry) m.rotation.y = ry; if (rz) m.rotation.z = rz;
+    g.add(m); return m;
+  };
+  const cyl = (r, h, mat, x, y, z, rx, rz) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 8), mat);
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx; if (rz) m.rotation.z = rz;
+    g.add(m); return m;
+  };
+  const R = mulberry32((kind.length * 131 + (cfg.layoutSeed % 997)) | 0);
+  if (kind === 'collapse') {
+    // 傾斜掉落的天花板板＋瓦礫堆＋吊著的燈管電線
+    const slabMat = M(cfg.pillars ? 0x8a8f94 : 0xb8a888, 0.95);
+    box(4.4, 0.22, 2.2, slabMat, 0, 2.5, -0.1, 0.62, 0, 0.08);
+    box(3.2, 0.18, 1.6, slabMat, -0.6, 1.15, 0.25, 0.95, 0.2, -0.12);
+    for (let i = 0; i < 14; i++)
+      box(0.35 + R() * 0.7, 0.25 + R() * 0.5, 0.35 + R() * 0.6,
+        M(i % 3 ? 0x9a8a6a : 0x6a6e72, 1),
+        (R() * 2 - 1) * 1.9, 0.2 + R() * 0.75, (R() * 2 - 1) * 0.45,
+        R() * 0.7, R() * 3, R() * 0.7);
+    cyl(0.02, 1.7, M(0x222222, 0.7), 1.3, WALL_H - 0.85, 0.15, 0, 0.16);   // 電線
+    const tube = box(1.7, 0.09, 0.28,
+      new THREE.MeshBasicMaterial({ color:0xd8d0b0 }), 1.55, WALL_H - 1.75, 0.15, 0, 0, 0.5);
+    tube.material.color.setHex(0xcfc4a0);
+    cyl(0.015, 2.3, M(0x333333, 0.7), -1.5, WALL_H - 1.15, 0.1, 0, -0.1);
+  } else if (kind === 'furniture') {
+    // 桌椅櫃沙發書架堆疊堵死通道
+    const wood = M(0x7a5a34, 0.85), darkWood = M(0x543e22, 0.9);
+    box(2.2, 0.12, 1.1, wood, -0.7, 1.35, 0.1, 0.12, 0.25, 0.06);          // 桌面
+    [[-1.6, -0.3], [0.2, -0.3], [-1.6, 0.5], [0.2, 0.5]].forEach(([x, z]) =>
+      box(0.09, 1.3, 0.09, darkWood, x, 0.65, z, 0.1, 0, 0.08));
+    box(1.1, 1.9, 0.5, darkWood, 1.35, 0.95, -0.15, 0, -0.15, 0.1);         // 櫃子
+    box(2.0, 0.55, 0.85, M(0x5a6a4a, 1), 0.5, 0.42, 0.42, 0, 0.35, 0);      // 沙發座
+    box(2.0, 0.75, 0.25, M(0x4e5e40, 1), 0.5, 0.95, 0.05, -0.15, 0.35, 0);  // 沙發背
+    box(1.5, 2.1, 0.4, wood, -1.55, 0.75, 0.35, 1.15, 0.1, 0);              // 倒下的書架
+    for (let i = 0; i < 7; i++)
+      box(0.28, 0.4, 0.09, M([0x8a3324, 0x2a4a6a, 0xc9a93c, 0x4a6a3a][i % 4], 0.9),
+        -1.9 + R() * 1.1, 0.15 + R() * 0.4, 0.55 + R() * 0.3, R(), R() * 3, 0); // 散落書本
+    box(0.55, 0.08, 0.55, wood, 1.7, 1.75, 0.35, 0.4, 0.5, 0.3);            // 椅子（倒扣）
+    box(0.55, 0.7, 0.08, wood, 1.7, 1.35, 0.1, 0.4, 0.5, 0.3);
+    box(1.4, 0.9, 0.7, M(0x8a7a5a, 1), -0.2, 2.05, -0.1, 0.15, -0.2, 0.1);   // 頂部紙箱
+  } else if (kind === 'boards') {
+    // 木板釘死：門框＋斜釘木板
+    const frameMat = M(0x4a3a20, 0.9), plankMat = M(0x9a7a4c, 0.95);
+    box(0.22, 3.4, 0.22, frameMat, -1.7, 1.7, 0);
+    box(0.22, 3.4, 0.22, frameMat, 1.7, 1.7, 0);
+    box(3.6, 0.22, 0.22, frameMat, 0, 3.45, 0);
+    const dark = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4),
+      new THREE.MeshBasicMaterial({ color:0x0d0a05, side:THREE.DoubleSide }));
+    dark.position.set(0, 1.7, -0.12); g.add(dark);
+    for (let i = 0; i < 6; i++)
+      box(3.7, 0.34, 0.07, i % 2 ? plankMat : M(0x86683e, 0.95),
+        (R() * 2 - 1) * 0.15, 0.45 + i * 0.52, 0.08 + i * 0.012,
+        0, 0, (i % 2 ? 1 : -1) * (0.1 + R() * 0.14));
+    box(3.9, 0.3, 0.08, plankMat, 0, 1.8, 0.2, 0, 0, 0.62);                 // 大斜板
+  } else if (kind === 'shutter') {
+    // 鐵捲門半落＋下方雜物堵住縫隙
+    const metal = M(0x7d858c, 0.55, 0.65), metalD = M(0x5c646a, 0.6, 0.6);
+    box(0.24, 3.6, 0.3, metalD, -1.85, 1.8, 0);
+    box(0.24, 3.6, 0.3, metalD, 1.85, 1.8, 0);
+    cyl(0.22, 3.7, metalD, 0, 3.62, 0, 0, Math.PI / 2);                     // 捲軸
+    for (let i = 0; i < 8; i++)
+      box(3.55, 0.26, 0.06, i % 2 ? metal : metalD, 0, 3.38 - i * 0.27, 0.05);
+    box(3.6, 0.18, 0.12, M(0xc9a93c, 0.7, 0.3), 0, 1.18, 0.08);             // 底條（半落）
+    box(1.2, 0.8, 0.7, M(0x8a7a5a, 1), -0.9, 0.4, 0.3, 0, 0.2, 0.05);       // 紙箱堵縫
+    box(0.9, 0.65, 0.65, M(0x6a5a3e, 1), 0.75, 0.33, 0.35, 0, -0.3, 0);
+    cyl(0.3, 0.9, M(0x4a5a6a, 0.6, 0.5), 1.65, 0.45, 0.3);                  // 油桶
+  } else {  // damp 積水/潮濕牆面
+    const wet = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.6),
+      new THREE.MeshStandardMaterial({ color:0x3d4034, roughness:0.35,
+        transparent:true, opacity:0.88, side:THREE.DoubleSide }));
+    wet.position.set(0, 1.8, -0.05); g.add(wet);
+    for (let i = 0; i < 6; i++) {                                            // 霉斑/水痕
+      const stain = new THREE.Mesh(new THREE.CircleGeometry(0.35 + R() * 0.55, 10),
+        new THREE.MeshBasicMaterial({ color:i % 2 ? 0x2a3324 : 0x1e2a22,
+          transparent:true, opacity:0.75, side:THREE.DoubleSide }));
+      stain.position.set((R() * 2 - 1) * 1.8, 0.5 + R() * 2.8, 0.02);
+      stain.scale.y = 1.6; g.add(stain);
+    }
+    const puddle = new THREE.Mesh(new THREE.CircleGeometry(1.9, 18),
+      new THREE.MeshStandardMaterial({ color:0x2a3438, roughness:0.08, metalness:0.35,
+        transparent:true, opacity:0.92 }));
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.set(0, 0.03, 0.75); puddle.scale.y = 0.55; g.add(puddle);
+    box(2.6, 0.5, 0.5, M(0x5a5e52, 1), -0.5, 0.25, 0.15, 0, 0.12, 0.04);    // 泡爛的雜物
+    box(1.4, 0.4, 0.45, M(0x4a4e44, 1), 1.1, 0.2, 0.3, 0, -0.2, 0);
+    cyl(0.02, 1.4, M(0x9ab8c0, 0.2), 1.2, 3.2, 0.1);                        // 滴水線
+  }
+  return g;
 }
 function cellCenter(cx, cy) {
   const half = GRID * CELL / 2;
@@ -498,8 +760,26 @@ const G = {
   velY:0, onGround:true, particles:[],
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
   warnCd:0, msgTimer:0, time:0, downed:false,
-  exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0
+  exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0,
+  seed:0, levelTotal:0, cycle:0, totalShards:0, mapOpen:false, portalCd:0
 };
+function levelCfg() { return LEVELS[G.levelTotal % LEVELS.length]; }
+function levelNeed() { return levelCfg().need + G.cycle; }
+function difficultyScale() { return 1 + G.cycle * 0.35; }
+/* 地圖迷霧：只記自己走過的格子，每個玩家獨立、不同步 */
+const explored = new Set();
+function cellOf(x, z) {
+  const half = GRID * CELL / 2;
+  return [clamp(Math.floor((x + half) / CELL), 0, GRID - 1),
+          clamp(Math.floor((z + half) / CELL), 0, GRID - 1)];
+}
+function revealAround(x, z) {
+  const [cx, cy] = cellOf(x, z);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = cx + dx, ny = cy + dy;
+    if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID) explored.add(nx + ',' + ny);
+  }
+}
 const MEMORIES = [
   '……放學的鐘聲。走廊盡頭有人喊了你的名字，你回頭，卻想不起來是誰。',
   '……雨天的公車站。鞋子濕透了，但那天的晚餐有熱湯。',
@@ -542,36 +822,150 @@ function clearWorld() {
 function startGame(seed) {
   seed = seed || ((Math.random() * 1e9) | 0);
   G.seed = seed;
-  generateMaze(seed);
-  clearWorld();
-  const [sx, sz] = cellCenter(1, 1);
-  playerPos.set(sx, 1.62, sz);
-  G.yaw = Math.PI * 0.75; G.pitch = 0;
+  G.levelTotal = 0; G.cycle = 0; G.totalShards = 0; G.kills = 0;
   G.hp = G.maxHp = 100; G.sanity = 100; G.downed = false;
   G.almond = loadout.almond + (loadout.gear === 'almond' ? 2 : 0);
-  G.shards = 0; G.kills = 0; G.startTime = performance.now(); G.elapsed = 0;
-  G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
-  G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
+  G.startTime = performance.now(); G.elapsed = 0;
   G.memoryIdx = (seed % MEMORIES.length + MEMORIES.length) % MEMORIES.length;
   flashlight.intensity = loadout.gear === 'flashlight' ? 60 : 22;
   flashlight.distance = loadout.gear === 'flashlight' ? 42 : 26;
   resetWeapons();
-  buildWorld(seed);
-  if (isHostOrSingle()) spawnInitialEnemies();
+  loadLevel(0, true);
   G.state = 'playing';
   showScreen(null);
   $('hud').classList.remove('hidden');
   if (IS_TOUCH) $('touch-controls').classList.remove('hidden');
   else lockPointer();
   AudioSys.init(); AudioSys.startHum(); AudioSys.setHumLevel(0.02);
+}
+/* 載入某一層：格局固定（layoutSeed），事件/實體位置由 run seed 隨機。
+   多人全隊同步呼叫（房主廣播），地圖迷霧各自重置、不同步。 */
+function loadLevel(total, first) {
+  G.levelTotal = total;
+  G.cycle = Math.floor(total / LEVELS.length);
+  const cfg = levelCfg();
+  generateMaze(cfg.layoutSeed, cfg);          // 固定格局
+  clearWorld();
+  explored.clear();                            // 迷霧重置（只記自己的）
+  closeMap();
+  const [sx, sz] = cellCenter(1, 1);
+  playerPos.set(sx, 1.62, sz);
+  G.yaw = spawnYaw(); G.pitch = 0;             // 面向開闊方向，不面牆角
+  G.shards = 0; G.shardsNeed = levelNeed();
+  G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
+  G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
+  G.portalCd = 0;
+  if (!first) {                                // 進下一層：部分回復＋補給
+    G.hp = Math.min(G.maxHp, G.hp + 40);
+    G.sanity = Math.min(100, G.sanity + 50);
+    G.almond += 1;
+    giveAmmo();
+    if (G.downed) { G.downed = false; G.hp = Math.max(G.hp, 50); }
+  }
+  buildWorld(G.seed + total * 7919, cfg);      // 事件/物件位置隨機（房主種子同步）
+  if (isHostOrSingle()) spawnInitialEnemies(cfg);
+  revealAround(playerPos.x, playerPos.z);
   updateHUD();
-  showMessage('收集 ' + G.shardsNeed + ' 枚記憶碎片，找到出口門。');
+  showBanner(cfg.name + ' — ' + cfg.sub + (G.cycle ? '（第 ' + (G.cycle + 1) + ' 輪）' : ''));
+  showMessage(cfg.hasEntities
+    ? '集滿 ' + G.shardsNeed + ' 枚碎片：擊退精英/小 Boss/大 Boss 或完成事件取得，再找到出口門。'
+    : '這一層沒有實體。集滿 ' + G.shardsNeed + ' 枚碎片：完成事件取得，再找到出口門。');
+}
+/* 出生朝向：挑牆最少（最開闊）的方向 */
+function spawnYaw() {
+  if (!mazeWalls) return Math.PI * 0.75;
+  const w = mazeWalls[1][1];
+  const open = [];
+  if (!w.e) open.push(-Math.PI / 2);   // 朝 +x
+  if (!w.s) open.push(Math.PI);        // 朝 +z
+  if (!w.w) open.push(Math.PI / 2);    // 朝 -x
+  if (!w.n) open.push(0);              // 朝 -z
+  // 出生區 3x3 已打通，優先朝地圖中心（東南）
+  if (open.includes(-Math.PI / 2) && open.includes(Math.PI)) return -Math.PI * 0.75;
+  return open.length ? open[0] : Math.PI * 0.75;
+}
+/* 地圖迷霧：M 開關，只畫自己走過的格子；每人獨立、不同步；開圖不暫停 */
+function toggleMap() {
+  if (G.state !== 'playing') return;
+  G.mapOpen = !G.mapOpen;
+  $('map-overlay').classList.toggle('hidden', !G.mapOpen);
+  if (G.mapOpen) drawMap();
+}
+function closeMap() {
+  G.mapOpen = false;
+  const o = $('map-overlay');
+  if (o) o.classList.add('hidden');
+}
+function drawMap() {
+  const cv = $('map-canvas');
+  if (!cv || !mazeWalls) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, cell = W / GRID;
+  ctx.fillStyle = '#0a0906'; ctx.fillRect(0, 0, W, W);
+  const cfg = levelCfg();
+  for (const key of explored) {
+    const [cx, cy] = key.split(',').map(Number);
+    ctx.fillStyle = cfg.hasEntities ? '#4a3d16' : '#2e3438';
+    ctx.fillRect(cx * cell, cy * cell, cell, cell);
+    // 牆
+    ctx.strokeStyle = '#e8d9a0'; ctx.lineWidth = Math.max(1.5, cell * 0.14);
+    ctx.beginPath();
+    const w = mazeWalls[cy][cx], x0 = cx * cell, y0 = cy * cell;
+    if (w.n) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + cell, y0); }
+    if (w.s) { ctx.moveTo(x0, y0 + cell); ctx.lineTo(x0 + cell, y0 + cell); }
+    if (w.w) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + cell); }
+    if (w.e) { ctx.moveTo(x0 + cell, y0); ctx.lineTo(x0 + cell, y0 + cell); }
+    ctx.stroke();
+  }
+  for (const key of blockedCells) {
+    if (!explored.has(key)) continue;
+    const [cx, cy] = key.split(',').map(Number);
+    ctx.fillStyle = '#17130c';
+    ctx.fillRect(cx * cell, cy * cell, cell, cell);
+    ctx.strokeStyle = '#8a7a4c'; ctx.lineWidth = Math.max(1.5, cell * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(cx * cell + 2, cy * cell + 2);
+    ctx.lineTo((cx + 1) * cell - 2, (cy + 1) * cell - 2);
+    ctx.moveTo((cx + 1) * cell - 2, cy * cell + 2);
+    ctx.lineTo(cx * cell + 2, (cy + 1) * cell - 2);
+    ctx.stroke();
+  }
+  // 出口/通道：探索到該格才標示
+  const mark = (x, z, color, ch) => {
+    const [cx, cy] = cellOf(x, z);
+    if (!explored.has(cx + ',' + cy)) return;
+    ctx.fillStyle = color;
+    ctx.font = 'bold ' + Math.round(cell * 0.9) + 'px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(ch, (cx + 0.5) * cell, (cy + 0.5) * cell);
+  };
+  if (G.exitPos) mark(G.exitPos.x, G.exitPos.z, '#ffe9a8', '出');
+  if (G.portals) for (const pt of G.portals) mark(pt.x, pt.z, '#9fd0ff', '？');
+  // 自己位置與朝向
+  const half = GRID * CELL / 2;
+  const px = (playerPos.x + half) / CELL * cell, py = (playerPos.z + half) / CELL * cell;
+  const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(px, py, Math.max(3, cell * 0.28), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(px, py);
+  ctx.lineTo(px + fx * cell * 0.9, py + fz * cell * 0.9); ctx.stroke();
+  $('map-title').textContent = cfg.name + ' · ' + cfg.sub + '（只顯示你走過的地方）';
+}
+function showBanner(text) {
+  const b = $('level-banner');
+  if (!b) return;
+  b.textContent = text;
+  b.classList.remove('hidden');
+  clearTimeout(showBanner._t);
+  showBanner._t = setTimeout(() => b.classList.add('hidden'), 3600);
 }
 /* 探索世界生成（種子化：多人所有人同一張圖） */
 function farCell(minDist) {
   for (let i = 0; i < 200; i++) {
     const cx = (rng() * GRID) | 0, cy = (rng() * GRID) | 0;
-    if (Math.hypot(cx - 1, cy - 1) >= minDist) return [cx, cy];
+    if (Math.hypot(cx - 1, cy - 1) >= minDist && !blockedCells.has(cx + ',' + cy))
+      return [cx, cy];
   }
   return [GRID - 2, GRID - 2];
 }
@@ -593,7 +987,8 @@ function addItem(kind, x, z, mesh, label) {
   G.items.push(it);
   return it;
 }
-function buildWorld(seed) {
+function buildWorld(seed, cfg) {
+  cfg = cfg || levelCfg();
   rng = mulberry32(seed ^ 0x9e3779b9);
   const [spawnX, spawnZ] = cellCenter(1, 1);
   const half = GRID * CELL / 2;
@@ -602,14 +997,15 @@ function buildWorld(seed) {
   // depth = 物件深度，gap = 與牆面的間隙；牆厚 0.3，中心距牆段中心 0.15+depth/2+gap
   const placeOnWall = (minDist, depth, gap, preferBoundary) => {
     let cands = wallSegs.map((seg, i) => ({ seg, i }))
-      .filter(({ seg, i }) => !usedSegs.has(i) &&
+      .filter(({ seg, i }) => !usedSegs.has(i) && !blockedSegs.has(i) &&
+        !blockedCells.has(cellOf(seg.x, seg.z).join(',')) &&
         Math.hypot(seg.x - spawnX, seg.z - spawnZ) / CELL >= minDist);
     if (preferBoundary) {
       const b = cands.filter(({ seg }) =>
         Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01);
       if (b.length) cands = b;
     }
-    if (!cands.length) cands = wallSegs.map((seg, i) => ({ seg, i })).filter(({ i }) => !usedSegs.has(i));
+    if (!cands.length) cands = wallSegs.map((seg, i) => ({ seg, i })).filter(({ i }) => !usedSegs.has(i) && !blockedSegs.has(i));
     const { seg, i } = cands[(rng() * cands.length) | 0];
     usedSegs.add(i);
     // 法線方向：邊界牆朝內，內牆隨機一側（兩側都是房間/走道）
@@ -634,7 +1030,7 @@ function buildWorld(seed) {
   };
   // 出口門（離出生點夠遠）
   {
-    const spot = placeOnWall(13, 0.24, 0.01, true);
+    const spot = placeOnWall(24, 0.24, 0.01, true);
     const x = spot.x, z = spot.z;
     G.exitPos = { x, z };
     const g = new THREE.Group();
@@ -657,22 +1053,8 @@ function buildWorld(seed) {
     addPropBox(x, z, spot.rotY, 1.7, 0.30, 0, 3.1);   // 門框 1.7 寬，含門扇凸出
     addItem('exit', x, z, g, '出口門');
   }
-  // 記憶碎片 ×12（需要 5）
-  for (let i = 0; i < 12; i++) {
-    const { x, z } = placeNearWall(4, 0.75);
-    const g = new THREE.Group();
-    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.24),
-      new THREE.MeshStandardMaterial({ color:0xbfe0ff, emissive:0x6ab0ff,
-        emissiveIntensity:1.6, roughness:0.15, transparent:true, opacity:0.92 }));
-    shard.position.y = 1.25; shard.scale.y = 1.9; g.add(shard);
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10),
-      new THREE.MeshBasicMaterial({ color:0x9fd0ff, transparent:true, opacity:0.16,
-        blending:THREE.AdditiveBlending, depthWrite:false }));
-    halo.position.y = 1.25; g.add(halo);
-    addItem('shard', x, z, g, '記憶碎片');
-  }
   // 杏仁水 ×9、彈藥箱 ×9
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 14 : 16); i++) {
     const { x, z } = placeNearWall(3, 0.45);
     const g = new THREE.Group();
     const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
@@ -684,7 +1066,7 @@ function buildWorld(seed) {
     cap.position.y = 0.47; g.add(cap);
     addItem('almond', x, z, g, '杏仁水');
   }
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 14 : 8); i++) {
     const spot = placeNearWall(3, 0.45);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -695,8 +1077,8 @@ function buildWorld(seed) {
     g.rotation.y = spot.rotY;
     addItem('ammo', x, z, g, '彈藥箱');
   }
-  // 補給櫃 ×6（E 互動開出隨機補給）
-  for (let i = 0; i < 6; i++) {
+  // 補給櫃（E 互動開出隨機補給/事件）
+  for (let i = 0; i < (cfg.hasEntities ? 9 : 14); i++) {
     const spot = placeOnWall(5, 0.55, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -710,8 +1092,8 @@ function buildWorld(seed) {
     addPropBox(x, z, spot.rotY, 1.1, 0.55, 0, 1.9);   // 櫃體本體尺寸
     addItem('cabinet', x, z, g, '補給櫃');
   }
-  // 假出口門 ×4
-  for (let i = 0; i < 4; i++) {
+  // 假出口門（事件）
+  for (let i = 0; i < (cfg.hasEntities ? 6 : 8); i++) {
     const spot = placeOnWall(6, 0.16, 0.01);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -724,8 +1106,8 @@ function buildWorld(seed) {
     addPropBox(x, z, spot.rotY, 1.35, 0.20, 0, 2.85);   // 門扇本體（略加厚貼齊牆面）
     addItem('fakedoor', x, z, g, '奇怪的門');
   }
-  // 異常窗戶 ×4
-  for (let i = 0; i < 4; i++) {
+  // 異常窗戶（事件）
+  for (let i = 0; i < (cfg.hasEntities ? 6 : 10); i++) {
     const spot = placeOnWall(6, 0.05, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -744,8 +1126,8 @@ function buildWorld(seed) {
     addPropBox(x, z, spot.rotY, 1.7, 0.10, 1.05, 3.15);   // 窗面＋窗框，貼牆薄盒
     addItem('window', x, z, g, '異常窗戶');
   }
-  // 牆上塗鴉 ×9（地標提示）
-  for (let i = 0; i < 9; i++) {
+  // 牆上塗鴉（地標提示）
+  for (let i = 0; i < 16; i++) {
     const spot = placeOnWall(3, 0, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -756,9 +1138,9 @@ function buildWorld(seed) {
     addPropBox(x, z, spot.rotY, 3.0, 0.06, 1.6, 2.4);   // 貼牆薄片，薄碰撞防穿牆看
     addItem('graffiti', x, z, g, '塗鴉');
   }
-  // 閃爍異常燈光區 ×5（靠近理智下降）
+  // 閃爍異常燈光區（靠近理智下降）
   const usedPanels = new Set();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 8; i++) {
     const cands = lightPanels.map((lp, idx) => ({ lp, idx }))
       .filter(({ lp, idx }) => !usedPanels.has(idx) &&
         Math.hypot(lp.x - spawnX, lp.z - spawnZ) / CELL >= 6);
@@ -775,19 +1157,85 @@ function buildWorld(seed) {
     const it = addItem('anomaly', x, z, g, '異常燈光');
     it.light = light; it.panel = panel;
   }
+  // 事件碎片：隨機挑選足夠數量的事件物件，完成時給碎片。
+  // 無實體層靠事件集滿（數量 > 需求，不卡關）；有實體層事件只是輔助來源。
+  {
+    const events = G.items.filter(it =>
+      it.kind === 'fakedoor' || it.kind === 'window' || it.kind === 'cabinet');
+    for (let i = events.length - 1; i > 0; i--) {
+      const j = (rng() * (i + 1)) | 0;
+      [events[i], events[j]] = [events[j], events[i]];
+    }
+    const n = Math.min(events.length, cfg.eventShards + G.cycle);
+    for (let i = 0; i < n; i++) events[i].shardEvent = true;
+  }
+  // 非歐幾里得環繞通道：固定位置的邊界開口，走進去從地圖另一側出來（保持朝向）
+  G.portals = [];
+  cfg.portals.forEach((pair, pi) => {
+    pair.forEach(([cx, cy], side) => {
+      const [ccx, ccz] = cellCenter(cx, cy);
+      // 開口貼在該格的邊界牆上
+      let px = ccx, pz = ccz, rotY = 0, inX = 0, inZ = 0;
+      if (cx === 0) { px = -half + 0.2; rotY = Math.PI / 2; inX = 1; }
+      else if (cx === GRID - 1) { px = half - 0.2; rotY = -Math.PI / 2; inX = -1; }
+      else if (cy === 0) { pz = -half + 0.2; rotY = 0; inZ = 1; }
+      else { pz = half - 0.2; rotY = Math.PI; inZ = -1; }
+      const g = new THREE.Group();
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.3, 0.18),
+        new THREE.MeshStandardMaterial({ color:0x1a1408, roughness:0.9 }));
+      frame.position.y = 1.65; g.add(frame);
+      const voidMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 3.0),
+        new THREE.MeshBasicMaterial({ color:0x050403, side:THREE.DoubleSide }));
+      voidMesh.position.set(0, 1.5, 0.12); g.add(voidMesh);
+      const rim = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 3.25),
+        new THREE.MeshBasicMaterial({ color:0x9fd0ff, transparent:true, opacity:0.14,
+          blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide }));
+      rim.position.set(0, 1.62, 0.14); g.add(rim);
+      const sign = textSprite('？？？', 'rgba(200,220,255,0.85)', 1.3);
+      sign.position.set(0, 3.6, 0.16); g.add(sign);
+      g.rotation.y = rotY;
+      const it = addItem('portal', px, pz, g, '非歐幾里得通道');
+      it.portalPair = pi; it.portalSide = side;
+      it.inX = inX; it.inZ = inZ;
+      G.portals.push(it);
+    });
+  });
 }
 /* 實體：巡邏 / 潛伏，玩家靠近或槍聲才追擊（房主或單人模擬） */
 let enemySeq = 0;
-function spawnEnemyAt(x, z, type) {
+function spawnEnemyAt(x, z, type, rank) {
   const base = ENEMY_TYPES[type];
+  rank = rank || 'normal';
+  const rk = RANK[rank];
   const mesh = buildEnemyMesh(type);
   mesh.group.position.set(x, 0, z);
+  mesh.group.scale.setScalar(rk.scale);
   scene.add(mesh.group);
   mesh.parts.forEach(part => { part.material = part.material.clone(); });
+  // 精英/boss：特殊發光色＋頭頂標籤，一眼可辨
+  if (rank !== 'normal') {
+    mesh.parts.forEach(part => {
+      if (part.material.emissive) {
+        part.material.emissive.setHex(rk.glow);
+        part.material.emissiveIntensity = rk.glowI;
+      }
+    });
+    const label = textSprite(rk.label + ' · ' + base.name,
+      rank === 'boss' ? '#ff8899' : rank === 'miniboss' ? '#d9aaff' : '#ffbb77', 1.6);
+    label.position.y = 2.95;
+    mesh.group.add(label);
+    const glowLight = new THREE.PointLight(rk.glow, 10, 9, 1.8);
+    glowLight.position.y = 1.8;
+    mesh.group.add(glowLight);
+  }
+  const diff = difficultyScale();
   const enemy = {
-    id:enemySeq++, type, mesh, hp:base.hp, maxHp:base.hp, kx:0, kz:0,
-    speed:base.speed * rand(0.9, 1.08), damage:base.damage, score:base.score,
-    radius:base.radius, range:base.range, atkCd:0, flash:0,
+    id:enemySeq++, type, rank, mesh,
+    hp:base.hp * rk.hp * diff, maxHp:base.hp * rk.hp * diff, kx:0, kz:0,
+    speed:base.speed * rk.speed * rand(0.9, 1.08),
+    damage:base.damage * rk.dmg * (1 + G.cycle * 0.2), score:base.score,
+    radius:base.radius * Math.min(rk.scale, 1.5), range:base.range * (rank === 'normal' ? 1 : 1.25),
+    atkCd:0, flash:0,
     walkT:rand(0, 9), dead:false, state:'patrol',
     tx:x, tz:z, retargetT:rand(0, 4), alertT:0, targetSlot:null
   };
@@ -795,20 +1243,26 @@ function spawnEnemyAt(x, z, type) {
   G.enemies.push(enemy);
   return enemy;
 }
-function spawnInitialEnemies() {
+function spawnInitialEnemies(cfg) {
   enemySeq = 0;
-  const count = 6 + (MP.active ? MP.players.length : 0);
-  const types = ['bacteria', 'hound', 'bacteria', 'hound', 'smiler', 'bacteria', 'hound', 'smiler', 'hound', 'bacteria'];
-  for (let i = 0; i < count; i++) {
-    const [cx, cy] = farCell(8);
+  cfg = cfg || levelCfg();
+  if (!cfg.hasEntities) return;   // 無實體層：碎片全靠事件
+  const extra = MP.active ? Math.max(0, MP.players.length - 1) : 0;
+  const plan = [];
+  for (let i = 0; i < cfg.normal + extra; i++) plan.push(['normal', 10]);
+  for (let i = 0; i < cfg.elite; i++) plan.push(['elite', 15]);
+  for (let i = 0; i < cfg.miniboss; i++) plan.push(['miniboss', 21]);
+  for (let i = 0; i < cfg.boss; i++) plan.push(['boss', 27]);
+  plan.forEach(([rank, minDist], i) => {
+    const [cx, cy] = farCell(minDist);
     const [x, z] = cellCenter(cx, cy);
-    spawnEnemyAt(x, z, types[i % types.length]);
-  }
+    spawnEnemyAt(x, z, cfg.types[i % cfg.types.length], rank);
+  });
 }
-function dropPickup(x, z) {
+function dropPickup(x, z, forceKind) {
   const r = Math.random();
-  if (r > 0.5) return;
-  const kind = r < 0.16 ? 'shard' : r < 0.34 ? 'almond' : 'ammo';
+  if (!forceKind && r > 0.45) return;
+  const kind = forceKind || (r < 0.24 ? 'almond' : 'ammo');
   const g = new THREE.Group();
   if (kind === 'shard') {
     const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22),
@@ -870,16 +1324,18 @@ function endGame(won, desc, gradeOverride) {
   $('hud').classList.add('hidden');
   $('touch-controls').classList.add('hidden');
   $('sanity-overlay').style.opacity = 0;
-  $('end-title').textContent = won ? '你切出去了' : '你被留在 Level 0';
+  closeMap();
+  $('end-title').textContent = won ? '你切出去了' : '你被留在 ' + levelCfg().name;
   $('end-title').style.color = won ? '#f7dc6f' : '';
   $('end-desc').textContent = playerName + '，' + (desc || '');
   $('death-time').textContent = fmtTime(G.elapsed);
-  $('death-shards').textContent = G.shards;
+  $('death-shards').textContent = G.totalShards;
+  const dl = $('death-level'); if (dl) dl.textContent = levelCfg().name + (G.cycle ? ' · 第 ' + (G.cycle + 1) + ' 輪' : '');
   $('death-kills').textContent = G.kills;
   let grade = gradeOverride || '-';
-  if (won && !gradeOverride) {
-    const score = G.shards * 100 + G.kills * 40 - G.elapsed * 0.6 + G.sanity;
-    grade = score > 900 ? 'S' : score > 700 ? 'A' : score > 480 ? 'B' : 'C';
+  if (!gradeOverride) {
+    const score = G.levelTotal * 500 + G.totalShards * 100 + G.kills * 40 - G.elapsed * 0.4 + G.sanity;
+    grade = score > 2200 ? 'S' : score > 1500 ? 'A' : score > 900 ? 'B' : 'C';
   }
   $('death-grade').textContent = grade;
   $('btn-restart').textContent = MP.active ? '回主畫面' : '重新開始';
@@ -986,8 +1442,17 @@ function hitEnemy(enemy, damage, dir, point) {
     const kp = enemy.mesh.group.position.clone(); kp.y = 1.3;
     spawnParticles(kp, 0x111114, 42, 4.2, 0.8);      // 擊殺碎裂
     spawnParticles(kp, 0xf7dc6f, 18, 3.0, 0.6);
-    dropPickup(enemy.mesh.group.position.x, enemy.mesh.group.position.z);
-    showMessage('擊退了' + ENEMY_TYPES[enemy.type].name);
+    const rk = RANK[enemy.rank || 'normal'];
+    if (rk.shards > 0) {
+      for (let i = 0; i < rk.shards; i++)
+        dropPickup(enemy.mesh.group.position.x + rand(-0.8, 0.8),
+          enemy.mesh.group.position.z + rand(-0.8, 0.8), 'shard');
+      showMessage('擊退了' + rk.label + ' ' + ENEMY_TYPES[enemy.type].name +
+        '！掉落 ' + rk.shards + ' 枚記憶碎片');
+    } else {
+      dropPickup(enemy.mesh.group.position.x, enemy.mesh.group.position.z);
+      showMessage('擊退了' + ENEMY_TYPES[enemy.type].name);
+    }
     if (MP.active && MP.isHost) mpBroadcast({ t:'enemyDead', id:enemy.id, kills:G.kills });
   } else AudioSys.hit();
   updateHUD();
@@ -1032,8 +1497,12 @@ function drinkAlmond() {
 function updateHUD() {
   $('hud-name').textContent = playerName;
   $('hud-shards').textContent = G.shards + ' / ' + G.shardsNeed;
+  const cfg = levelCfg();
+  $('hud-level').textContent = cfg.name + ' · ' + cfg.sub + (G.cycle ? ' · 第 ' + (G.cycle + 1) + ' 輪' : '');
   $('hud-objective').textContent = G.shards >= G.shardsNeed
-    ? '碎片足夠了——找到出口門！' : '探索 Level 0，尋找碎片與出口';
+    ? '碎片集滿——找到出口門前往下一層！'
+    : cfg.hasEntities ? '擊退精英/Boss 或完成事件取得碎片（M 開地圖）'
+                      : '這一層沒有實體：完成事件取得碎片（M 開地圖）';
   const pct = clamp(G.hp / G.maxHp * 100, 0, 100);
   $('hp-bar').style.width = pct + '%';
   $('hp-bar').className = G.hp < 30 ? 'low' : '';
@@ -1102,7 +1571,11 @@ function flickerOverlay() {
   o.style.opacity = rand(0.15, 0.5);
   setTimeout(() => { o.style.opacity = 0; }, rand(40, 130));
 }
+let poolLightT = 0;
 function placePoolLights(center) {
+  const now = performance.now();
+  if (now - poolLightT < 220) return;
+  poolLightT = now;
   const sorted = lightPanels
     .map(p => ({ p, d:(p.x - center.x) ** 2 + (p.z - center.z) ** 2 }))
     .sort((a, b) => a.d - b.d).slice(0, poolLights.length);
@@ -1142,6 +1615,29 @@ function updateGame(dt) {
   playerPos.x += (mx * cos + mz * sin) * speed * dt;
   playerPos.z += (-mx * sin + mz * cos) * speed * dt;
   collide(playerPos, 0.42);
+  revealAround(playerPos.x, playerPos.z);   // 地圖迷霧：只記自己走過的地方
+  if (G.mapOpen) drawMap();
+  // 非歐幾里得通道：走進開口，從地圖另一側對應位置出來（保持朝向）
+  G.portalCd -= dt;
+  if (G.portalCd <= 0 && G.portals) {
+    for (const pt of G.portals) {
+      if (Math.hypot(pt.x - playerPos.x, pt.z - playerPos.z) < 1.5) {
+        const other = G.portals.find(o => o.portalPair === pt.portalPair && o !== pt);
+        if (other) {
+          playerPos.x = other.x + other.inX * 2.4;
+          playerPos.z = other.z + other.inZ * 2.4;
+          collide(playerPos, 0.42);
+          G.portalCd = 2.5;
+          revealAround(playerPos.x, playerPos.z);
+          flickerOverlay();
+          AudioSys.anomaly();
+          showMessage('空間摺疊了……你從另一側走了出來。');
+          if (MP.active) mpSendState(true);
+        }
+        break;
+      }
+    }
+  }
   if (!G.onGround) {
     G.velY -= 22 * dt;
     playerPos.y += G.velY * dt;
@@ -1159,16 +1655,16 @@ function updateGame(dt) {
   $('crosshair').style.setProperty('--spread', (G.bloom * 900).toFixed(1) + 'px');
   // 理智：緩慢下降，異常區/實體靠近更快
   if (!G.downed && G.state === 'playing') {
-    let drain = 0.55;
+    let drain = 0.16 * (1 + G.cycle * 0.25);
     for (const it of G.items) {
-      if (it.kind === 'anomaly' && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 6) drain += 3.2;
-      if (it.kind === 'window' && !it.used && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 3.5) drain += 1.2;
+      if (it.kind === 'anomaly' && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 6) drain += 2.2;
+      if (it.kind === 'window' && !it.used && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 3.5) drain += 0.8;
     }
     let nearestE = 1e9;
     for (const e of G.enemies) if (!e.dead)
       nearestE = Math.min(nearestE, Math.hypot(e.mesh.group.position.x - playerPos.x,
         e.mesh.group.position.z - playerPos.z));
-    if (nearestE < 8) drain += (8 - nearestE) * 0.55;
+    if (nearestE < 8) drain += (8 - nearestE) * 0.38;
     G.sanity = Math.max(0, G.sanity - drain * dt);
     if (G.sanity < 35) {
       G.halluCd -= dt;
@@ -1176,7 +1672,7 @@ function updateGame(dt) {
         G.halluCd = rand(4, 9);
         AudioSys.whisper();
         if (Math.random() < 0.5) flickerOverlay();
-        if (G.sanity < 18 && isHostOrSingle() && Math.random() < 0.4) {
+        if (G.sanity < 18 && isHostOrSingle() && levelCfg().hasEntities && Math.random() < 0.4) {
           const a = rand(0, Math.PI * 2);
           spawnEnemyAt(playerPos.x + Math.cos(a) * 16, playerPos.z + Math.sin(a) * 16, 'smiler');
           showMessage('黑暗裡有什麼在看著你……');
@@ -1233,17 +1729,18 @@ function updateGame(dt) {
   }
   if (isHostOrSingle()) {
     updateEnemies(dt);
-    // 實體在遠處重生，保持探索壓力
+    // 普通實體在遠處重生保持壓力；精英/boss 不重生（碎片來源有限但足夠）
     G.enemyRespawnT -= dt;
-    const alive = G.enemies.filter(e => !e.dead).length;
-    const target = 6 + (MP.active ? MP.players.length : 0);
+    const alive = G.enemies.filter(e => !e.dead && (e.rank || 'normal') === 'normal').length;
+    const cfgNow = levelCfg();
+    const target = cfgNow.hasEntities
+      ? cfgNow.normal + (MP.active ? Math.max(0, MP.players.length - 1) : 0) : 0;
     if (alive < target && G.enemyRespawnT <= 0) {
       G.enemyRespawnT = 14;
       const a = rand(0, Math.PI * 2), d = rand(30, 44);
-      const types = ['bacteria', 'hound', 'smiler'];
       spawnEnemyAt(clamp(playerPos.x + Math.cos(a) * d, -GRID * CELL / 2 + 3, GRID * CELL / 2 - 3),
         clamp(playerPos.z + Math.sin(a) * d, -GRID * CELL / 2 + 3, GRID * CELL / 2 - 3),
-        types[(Math.random() * 3) | 0]);
+        cfgNow.types[(Math.random() * cfgNow.types.length) | 0], 'normal');
     }
     if (MP.active && MP.isHost) {
       mpSnapshotT -= dt;
@@ -1337,8 +1834,10 @@ function updateEnemies(dt) {
       const d = Math.hypot(dx, dz);
       if (d < 1.5 || e.retargetT <= 0) {
         e.retargetT = rand(6, 14);
-        const [cx, cy] = farCell(3);
-        [e.tx, e.tz] = cellCenter(cx, cy);
+        const [ecx, ecy] = cellOf(pos.x, pos.z);
+        const cx = clamp(ecx + ((rand(-8, 9)) | 0), 0, GRID - 1);
+        const cy = clamp(ecy + ((rand(-8, 9)) | 0), 0, GRID - 1);
+        [e.tx, e.tz] = blockedCells.has(cx + ',' + cy) ? [pos.x, pos.z] : cellCenter(cx, cy);
       } else {
         moveX = dx / d; moveZ = dz / d; spd = e.speed * 0.38;
         e.mesh.group.rotation.y = Math.atan2(dx, dz);
@@ -1374,10 +1873,14 @@ function updateEnemies(dt) {
       });
       e.mesh.group.scale.setScalar(1 + k * 0.07);
     } else {
+      const rk = RANK[e.rank || 'normal'];
       e.mesh.parts.forEach(part => {
-        if (part.material.emissive) part.material.emissiveIntensity = 0;
+        if (part.material.emissive) {
+          part.material.emissive.setHex(rk.glow);
+          part.material.emissiveIntensity = rk.glowI;
+        }
       });
-      e.mesh.group.scale.setScalar(1);
+      e.mesh.group.scale.setScalar(rk.scale);
     }
   }
   if (nearestLocal < 7) {
@@ -1412,6 +1915,14 @@ function updateGuestEnemies(dt) {
         if (part.material.emissive) {
           part.material.emissive.setRGB(k, k, k * 0.9);
           part.material.emissiveIntensity = 0.85;
+        }
+      });
+    } else {
+      const rk = RANK[e.rank || 'normal'];
+      e.mesh.parts.forEach(part => {
+        if (part.material.emissive) {
+          part.material.emissive.setHex(rk.glow);
+          part.material.emissiveIntensity = rk.glowI;
         }
       });
     }
@@ -1499,16 +2010,29 @@ function hostInteract(it, bySlot) {
       AudioSys.door();
       return;
     }
-    const desc = '你推開門，黃色燈光在身後熄滅。你記得自己是誰了。';
+    // 集滿碎片開門：前往下一個層級（多人全隊同步）
+    AudioSys.door();
     if (MP.active && MP.isHost)
-      mpBroadcast({ t:'win', desc, shards:G.shards, kills:G.kills,
-        elapsed:(performance.now() - G.startTime) / 1000 });
-    endGame(true, desc);
+      mpBroadcast({ t:'level', level:G.levelTotal + 1, seed:G.seed });
+    loadLevel(G.levelTotal + 1, false);
     return;
   }
+  // 事件碎片：標記的事件完成時給一枚碎片（無實體層的主要來源）
+  const grantEventShard = () => {
+    if (!it.shardEvent || it.shardGiven) return;
+    it.shardGiven = true;
+    G.shards++; G.totalShards++;
+    AudioSys.shard();
+    if (byLocal) showMemory();
+    else mpSendToSlot(bySlot, { t:'shardGot', shards:G.shards });
+    if (MP.active && MP.isHost)
+      mpBroadcast({ t:'msg', text:'事件完成，獲得一枚記憶碎片（' + G.shards + '/' + G.shardsNeed + '）' });
+    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——找到出口門，前往下一層！');
+  };
   if (it.kind === 'fakedoor') {
     if (it.used) { give('門後只有牆。'); return; }
     it.used = true;
+    grantEventShard();
     AudioSys.door();
     if (byLocal) { G.sanity = Math.max(0, G.sanity - 12); showMessage('門後只有牆。理智 -12'); }
     else mpSendToSlot(bySlot, { t:'sanityHit', amount:12, text:'門後只有牆。理智 -12' });
@@ -1520,6 +2044,7 @@ function hostInteract(it, bySlot) {
   if (it.kind === 'window') {
     if (it.used) { give('窗外什麼都沒有。只有光。'); return; }
     it.used = true;
+    grantEventShard();
     AudioSys.anomaly();
     if (Math.random() < 0.5) {
       if (byLocal) { G.sanity = Math.min(100, G.sanity + 15); showMessage('窗外的光讓你想起清晨。理智 +15'); }
@@ -1536,6 +2061,7 @@ function hostInteract(it, bySlot) {
   if (it.kind === 'cabinet') {
     if (it.used) { give('櫃子已經空了。'); return; }
     it.used = true;
+    grantEventShard();
     AudioSys.door();
     const r = Math.random();
     if (r < 0.45) {
@@ -1556,13 +2082,13 @@ function hostInteract(it, bySlot) {
   it.taken = true;
   if (it.mesh) it.mesh.visible = false;
   if (it.kind === 'shard') {
-    G.shards++;
+    G.shards++; G.totalShards++;
     AudioSys.shard();
     if (byLocal) showMemory();
     else mpSendToSlot(bySlot, { t:'shardGot', shards:G.shards });
     if (MP.active && MP.isHost)
       mpBroadcast({ t:'itemTaken', id:it.id, shards:G.shards });
-    if (G.shards === G.shardsNeed) showMessage('碎片足夠了——找到出口門！');
+    if (G.shards === G.shardsNeed) showMessage('碎片集滿了——找到出口門，前往下一層！');
   } else if (it.kind === 'almond') {
     if (byLocal) { G.almond++; give('撿到杏仁水（共 ' + G.almond + ' 瓶，按 Q 飲用）'); }
     else mpSendToSlot(bySlot, { t:'give', kind:'almond', text:'撿到杏仁水（按 Q 飲用）' });
@@ -1632,6 +2158,7 @@ function showScreen(id) {
   SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id));
 }
 function toMenu() {
+  closeMap();
   mpCleanup();
   G.state = 'menu';
   G.firing = false;
@@ -1646,6 +2173,7 @@ function toMenu() {
 }
 function pauseGame() {
   if (G.state !== 'playing') return;
+  closeMap();
   G.state = 'paused';
   G.firing = false;
   G.keys = {}; G.joyX = 0; G.joyY = 0;
@@ -1717,7 +2245,10 @@ function bindSettings() {
 
 /* ---------------- 輸入 ---------------- */
 document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement && G.state === 'playing' && !IS_TOUCH) pauseGame();
+  if (!document.pointerLockElement && G.state === 'playing' && !IS_TOUCH) {
+    if (G.mapOpen) { closeMap(); return; }   // Esc 先關地圖，不暫停（點畫面重新鎖定）
+    pauseGame();
+  }
 });
 document.addEventListener('mousemove', e => {
   if (G.state !== 'playing' || document.pointerLockElement !== canvas) return;
@@ -1737,8 +2268,9 @@ canvas.addEventListener('click', () => {
 });
 document.addEventListener('mousedown', e => {
   AudioSys.init(); AudioSys.startHum();
-  if (G.state === 'playing' && e.button === 0 &&
-      (IS_TOUCH || document.pointerLockElement === canvas)) {
+  // 只有 Pointer Lock 下的左鍵才開火；拖曳轉視角（未鎖定/觸控拖曳）不會誤射
+  if (G.state === 'playing' && e.button === 0 && !IS_TOUCH &&
+      document.pointerLockElement === canvas) {
     G.firing = true; G.firedOnce = false;
   }
 });
@@ -1758,6 +2290,8 @@ function tryJump() {
 document.addEventListener('keydown', e => {
   if (e.code === 'Space') e.preventDefault();
   G.keys[e.code] = true;
+  if (e.code === 'KeyM' && !e.repeat && G.state === 'playing') { toggleMap(); return; }
+  if (e.code === 'Escape' && G.mapOpen) { closeMap(); return; }
   if (G.state !== 'playing') return;
   if (e.code === 'Space' && !e.repeat) tryJump();
   if (e.code === 'KeyR') startReload();
@@ -1834,6 +2368,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   hold('btn-touch-pause', () => pauseGame());
   hold('btn-touch-jump', () => tryJump());
   hold('btn-touch-interact', () => tryInteract());
+  hold('btn-touch-map', () => toggleMap());
 })();
 
 /* ---------------- 按鈕 ---------------- */
@@ -2079,6 +2614,7 @@ function mpGuestOnData(data) {
     playerPos.z += (MP.mySlot - 1) * 1.6;
   } else if (data.t === 'snapshot') {
     G.shards = data.shards; G.kills = data.kills;
+    if (data.totalShards !== undefined) G.totalShards = data.totalShards;
     for (const sp of data.players) {
       let pl = MP.players.find(p => p.slot === sp.slot);
       if (!pl) { pl = { slot:sp.slot }; MP.players.push(pl); }
@@ -2091,7 +2627,7 @@ function mpGuestOnData(data) {
       seen.add(se.id);
       let e = G.enemies.find(en => en.id === se.id);
       if (!e) {
-        e = spawnEnemyAt(se.x, se.z, se.type);
+        e = spawnEnemyAt(se.x, se.z, se.type, se.rank);
         e.id = se.id;
       }
       e.netX = se.x; e.netZ = se.z; e.netYaw = se.yaw;
@@ -2180,6 +2716,11 @@ function mpGuestOnData(data) {
     const leftPl = MP.players.find(p => p.slot === data.slot);
     showMessage((leftPl ? displayName(leftPl) : '隊友') + ' 離開了房間');
     renderTeammates();
+  } else if (data.t === 'level') {
+    G.seed = data.seed;
+    loadLevel(data.level, false);   // 全隊同步進下一層；迷霧各自重置不同步
+    playerPos.x += (MP.mySlot - 1) * 1.6;
+    playerPos.z += (MP.mySlot - 1) * 1.6;
   } else if (data.t === 'win') {
     G.shards = data.shards; G.kills = data.kills;
     G.startTime = performance.now() - data.elapsed * 1000;
@@ -2201,11 +2742,12 @@ function mpSendSnapshot() {
   if (!MP.active || !MP.isHost) return;
   mpSendState();
   mpBroadcast({
-    t:'snapshot', shards:G.shards, kills:G.kills,
+    t:'snapshot', shards:G.shards, kills:G.kills, totalShards:G.totalShards,
     players:MP.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name), x:pl.x, z:pl.z, yaw:pl.yaw,
       hp:pl.hp, sanity:pl.sanity, downed:pl.downed })),
     enemies:G.enemies.filter(e => !e.dead).map(e => ({
-      id:e.id, type:e.type, x:e.mesh.group.position.x, z:e.mesh.group.position.z,
+      id:e.id, type:e.type, rank:e.rank || 'normal',
+      x:e.mesh.group.position.x, z:e.mesh.group.position.z,
       yaw:e.mesh.group.rotation.y, flash:e.flash > 0 }))
   });
 }
