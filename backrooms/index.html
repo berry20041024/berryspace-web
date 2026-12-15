@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>後室 Level 0 — 黃色房間生存戰</title>
+<meta name="description" content="3D 第一人稱射擊：在後室 Level 0 的黃色房間迷宮中，對抗一波波實體，靠杏仁水活下去。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="vignette"></div>
+<div id="damage-flash"></div>
+<div id="flicker-overlay"></div>
+
+<!-- 載入失敗提示 -->
+<div id="load-error" class="hidden">
+  <h2>載入失敗</h2>
+  <p>3D 引擎（Three.js）載入失敗，請檢查網路連線後重新整理頁面。</p>
+</div>
+
+<!-- 主畫面 -->
+<section id="screen-menu" class="screen">
+  <div class="menu-box">
+    <p class="menu-sub">如果你不小心從現實中「切出」……</p>
+    <h1 class="game-title">後室<br><span>LEVEL 0</span></h1>
+    <p class="menu-desc">無盡的黃色房間、潮濕的地毯、嗡嗡作響的日光燈。<br>實體正在靠近——活下去。</p>
+    <nav class="menu-buttons">
+      <button id="btn-start" class="menu-btn primary">開始遊戲</button>
+      <button id="btn-equip" class="menu-btn">更換裝備</button>
+      <button id="btn-settings" class="menu-btn">設定</button>
+    </nav>
+    <p class="menu-loadout" id="menu-loadout"></p>
+    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · Shift 衝刺 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
+    <p class="menu-controls">材質：ambientCG（CC0）· 引擎：Three.js（MIT）· 詳見 CREDITS.md</p>
+  </div>
+</section>
+
+<!-- 更換裝備 -->
+<section id="screen-equip" class="screen hidden">
+  <div class="panel">
+    <h2>更換裝備</h2>
+    <h3>主武器</h3>
+    <div id="weapon-cards" class="card-row"></div>
+    <h3>隨身裝備（擇一）</h3>
+    <div id="gear-cards" class="card-row"></div>
+    <h3>起始杏仁水</h3>
+    <div class="segmented" id="almond-seg">
+      <button data-val="0">0 瓶</button>
+      <button data-val="1">1 瓶</button>
+      <button data-val="2">2 瓶</button>
+      <button data-val="3">3 瓶</button>
+    </div>
+    <p class="panel-note">副武器固定為手槍（按 2 切換）。杏仁水按 Q 飲用，回復 40 點血量。選擇會自動儲存。</p>
+    <button class="menu-btn back-btn" data-back>返回主畫面</button>
+  </div>
+</section>
+
+<!-- 設定 -->
+<section id="screen-settings" class="screen hidden">
+  <div class="panel">
+    <h2>設定</h2>
+    <label class="setting-row"><span>滑鼠靈敏度</span>
+      <input type="range" id="set-sens" min="0.3" max="3" step="0.1"><output id="out-sens"></output></label>
+    <label class="setting-row"><span>主音量</span>
+      <input type="range" id="set-master" min="0" max="1" step="0.05"><output id="out-master"></output></label>
+    <label class="setting-row"><span>音效音量</span>
+      <input type="range" id="set-sfx" min="0" max="1" step="0.05"><output id="out-sfx"></output></label>
+    <label class="setting-row"><span>視野 FOV</span>
+      <input type="range" id="set-fov" min="60" max="100" step="1"><output id="out-fov"></output></label>
+    <label class="setting-row"><span>畫質</span>
+      <select id="set-quality">
+        <option value="low">低（省電）</option>
+        <option value="medium">中</option>
+        <option value="high">高</option>
+      </select></label>
+    <label class="setting-row"><span>反轉 Y 軸</span>
+      <input type="checkbox" id="set-inverty"></label>
+    <p class="panel-note">設定會自動儲存，下次進來保留。</p>
+    <button class="menu-btn back-btn" data-back>返回主畫面</button>
+  </div>
+</section>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="crosshair"><span class="ch t"></span><span class="ch b"></span><span class="ch l"></span><span class="ch r"></span><span class="ch dot"></span></div>
+  <div id="hitmarker"></div>
+  <div id="hud-top">
+    <div class="hud-chip">波次 <b id="hud-wave">1</b></div>
+    <div class="hud-chip">分數 <b id="hud-score">0</b></div>
+    <div class="hud-chip">實體 <b id="hud-enemies">0</b></div>
+  </div>
+  <div id="wave-banner" class="hidden"></div>
+  <div id="hud-bottom-left">
+    <div id="hp-bar-wrap"><div id="hp-bar"></div><span id="hp-text">100</span></div>
+    <div id="hud-almond">杏仁水 ×<b id="hud-almond-count">0</b>（Q）</div>
+  </div>
+  <div id="hud-bottom-right">
+    <div id="hud-weapon">步槍</div>
+    <div id="hud-ammo"><b id="hud-mag">30</b> / <span id="hud-reserve">120</span></div>
+    <div id="hud-reload" class="hidden">換彈中…</div>
+  </div>
+  <div id="hud-message"></div>
+</div>
+
+<!-- 觸控控制 -->
+<div id="touch-controls" class="hidden">
+  <div id="joystick"><div id="joystick-knob"></div></div>
+  <button id="btn-fire">射擊</button>
+  <button id="btn-touch-reload">換彈</button>
+  <button id="btn-touch-switch">切槍</button>
+  <button id="btn-touch-almond">杏仁水</button>
+  <button id="btn-touch-pause">暫停</button>
+</div>
+
+<!-- 暫停 -->
+<section id="screen-pause" class="screen hidden">
+  <div class="menu-box">
+    <h2 class="pause-title">暫停</h2>
+    <p class="menu-desc">日光燈還在嗡嗡作響……</p>
+    <nav class="menu-buttons">
+      <button id="btn-resume" class="menu-btn primary">繼續遊戲</button>
+      <button id="btn-pause-settings" class="menu-btn">設定</button>
+      <button id="btn-quit-menu" class="menu-btn">回主畫面</button>
+    </nav>
+  </div>
+</section>
+
+<!-- 死亡結算 -->
+<section id="screen-death" class="screen hidden">
+  <div class="menu-box">
+    <h2 class="death-title">你被實體吞沒了</h2>
+    <p class="menu-desc">黃色房間依舊寂靜，彷彿什麼都沒發生過。</p>
+    <div class="death-stats">
+      <div><span>最終分數</span><b id="death-score">0</b></div>
+      <div><span>存活波次</span><b id="death-wave">1</b></div>
+      <div><span>擊殺實體</span><b id="death-kills">0</b></div>
+    </div>
+    <nav class="menu-buttons">
+      <button id="btn-restart" class="menu-btn primary">重新開始</button>
+      <button id="btn-death-menu" class="menu-btn">回主畫面</button>
+    </nav>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<script src="textures.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
