@@ -15,13 +15,13 @@ const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in wi
 /* ---------------- 資料 ---------------- */
 const WEAPONS = {
   rifle:   { name:'步槍',   desc:'全自動，均衡可靠，後室探索的標準配備。',
-             damage:16, interval:0.11, mag:30, reserve:180, reload:1.6, pellets:1, spread:0.016, auto:true,  kick:0.012 },
+             damage:16, interval:0.11, mag:30, reserve:180, reload:1.6, pellets:1, spread:0.016, auto:true,  kick:0.02 },
   shotgun: { name:'霰彈槍', desc:'近距離一發入魂，實體貼臉時的救命稻草。',
-             damage:11, interval:0.85, mag:6,  reserve:42,  reload:2.4, pellets:8, spread:0.055, auto:false, kick:0.05 },
+             damage:11, interval:0.85, mag:6,  reserve:42,  reload:2.4, pellets:8, spread:0.055, auto:false, kick:0.085 },
   sniper:  { name:'狙擊槍', desc:'一槍斃命多數實體，但射速慢、彈匣小。',
-             damage:150, interval:1.4, mag:5,  reserve:30,  reload:2.6, pellets:1, spread:0.001, auto:false, kick:0.07 },
+             damage:150, interval:1.4, mag:5,  reserve:30,  reload:2.6, pellets:1, spread:0.001, auto:false, kick:0.13 },
   pistol:  { name:'手槍',   desc:'副武器，彈藥充足，關鍵時刻的備案。',
-             damage:22, interval:0.28, mag:12, reserve:96,  reload:1.2, pellets:1, spread:0.012, auto:false, kick:0.02 }
+             damage:22, interval:0.28, mag:12, reserve:96,  reload:1.2, pellets:1, spread:0.012, auto:false, kick:0.035 }
 };
 const GEARS = {
   almond:     { name:'杏仁水補給包', desc:'起始杏仁水 +2 瓶。杏仁的香氣能讓你保持清醒。' },
@@ -39,14 +39,28 @@ function loadJSON(key, fallback) {
   try { return Object.assign({}, fallback, JSON.parse(localStorage.getItem(key) || '{}')); }
   catch (e) { return Object.assign({}, fallback); }
 }
+const SETTINGS_VERSION = 2;
+const rawSettings = (() => {
+  try { return JSON.parse(localStorage.getItem('backrooms-fps-settings') || 'null'); }
+  catch (e) { return null; }
+})();
 const settings = loadJSON('backrooms-fps-settings',
-  { sens:1, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false });
+  { sens:1, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false, v:SETTINGS_VERSION });
+// 舊版設定可能存了錯誤的反轉狀態（導致一進遊戲方向相反）：遷移時重置為不反轉
+if (!rawSettings || rawSettings.v !== SETTINGS_VERSION) {
+  settings.invertY = false;
+  settings.v = SETTINGS_VERSION;
+}
+settings.invertY = settings.invertY === true;   // 只認真正的 boolean，避免字串/數字誤判
+settings.sens = clamp(+settings.sens || 1, 0.3, 3);
+settings.fov = clamp(+settings.fov || 75, 60, 100);
 const loadout = loadJSON('backrooms-fps-loadout',
   { weapon:'rifle', gear:'almond', almond:1 });
 if (!WEAPONS[loadout.weapon] || loadout.weapon === 'pistol') loadout.weapon = 'rifle';
 if (!GEARS[loadout.gear]) loadout.gear = 'almond';
 loadout.almond = clamp(loadout.almond | 0, 0, 3);
 const saveSettings = () => localStorage.setItem('backrooms-fps-settings', JSON.stringify(settings));
+saveSettings();   // 立即寫回遷移/正規化後的設定
 const saveLoadout  = () => localStorage.setItem('backrooms-fps-loadout', JSON.stringify(loadout));
 
 /* ---------------- 音效（WebAudio 程序生成） ---------------- */
@@ -100,17 +114,18 @@ const AudioSys = {
     o.start(t); o.stop(t + dur + 0.02);
   },
   shoot(kind) {
-    if (kind === 'shotgun') { this.burst(0.35, 900, 0.9); this.tone(90, 0.25, 0.6, 'triangle', 40); }
-    else if (kind === 'sniper') { this.burst(0.4, 1600, 0.85); this.tone(140, 0.35, 0.55, 'triangle', 45); }
-    else if (kind === 'pistol') { this.burst(0.14, 2200, 0.55); this.tone(160, 0.1, 0.35, 'triangle', 60); }
-    else { this.burst(0.12, 2600, 0.5); this.tone(180, 0.08, 0.3, 'triangle', 70); }
+    // 低頻衝擊（正弦下掃）+ 噪聲爆裂，打擊感來源
+    if (kind === 'shotgun') { this.burst(0.4, 800, 1.0); this.tone(75, 0.32, 0.85, 'sine', 34); this.tone(120, 0.2, 0.5, 'triangle', 45); }
+    else if (kind === 'sniper') { this.burst(0.45, 1400, 0.95); this.tone(95, 0.42, 0.8, 'sine', 32); this.tone(160, 0.3, 0.5, 'triangle', 50); }
+    else if (kind === 'pistol') { this.burst(0.16, 2000, 0.6); this.tone(130, 0.14, 0.5, 'sine', 48); }
+    else { this.burst(0.13, 2400, 0.55); this.tone(150, 0.11, 0.45, 'sine', 55); }
   },
   dryFire() { this.tone(1200, 0.05, 0.15, 'square'); },
   reload() { this.burst(0.06, 3000, 0.25, 'bandpass');
              setTimeout(() => this.burst(0.06, 2000, 0.3, 'bandpass'), 350);
              setTimeout(() => this.burst(0.08, 3500, 0.35, 'bandpass'), 800); },
-  hit()  { this.tone(900, 0.06, 0.18, 'square'); },
-  kill() { this.tone(520, 0.18, 0.3, 'sawtooth', 130); this.burst(0.25, 600, 0.4); },
+  hit()  { this.burst(0.07, 1100, 0.4, 'bandpass'); this.tone(210, 0.09, 0.4, 'triangle', 90); this.tone(950, 0.05, 0.14, 'square'); },
+  kill() { this.tone(520, 0.2, 0.35, 'sawtooth', 110); this.burst(0.35, 500, 0.6); this.tone(70, 0.3, 0.6, 'sine', 36); },
   hurt() { this.tone(110, 0.25, 0.55, 'sawtooth', 60); this.burst(0.2, 500, 0.4); },
   pickup() { this.tone(660, 0.12, 0.25, 'sine'); setTimeout(() => this.tone(990, 0.16, 0.25, 'sine'), 90); },
   drink() { this.burst(0.4, 800, 0.2, 'bandpass'); this.tone(440, 0.3, 0.15, 'sine', 660); },
@@ -138,7 +153,7 @@ const canvas = $('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, powerPreference:'high-performance' });
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2a2105);
-scene.fog = new THREE.FogExp2(0x3a2f0a, 0.045);
+scene.fog = new THREE.FogExp2(0x3a2f0a, 0.03);
 const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 120);
 scene.add(camera);
 
@@ -166,8 +181,8 @@ function loadTex(url, rx, ry) {
   t.anisotropy = 4;
   return t;
 }
-const CELL = 4, GRID = 22, WALL_H = 3.1;
-const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2, 1.55);
+const CELL = 5.2, GRID = 18, WALL_H = 4.6;   // 大格子 + 高天花板：大房間感
+const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
 const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
 const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
 const wallMat = new THREE.MeshStandardMaterial({ map:wallTex, roughness:0.94 });
@@ -178,7 +193,7 @@ scene.add(new THREE.HemisphereLight(0xfff2c0, 0x4a3a10, 0.85));
 scene.add(new THREE.AmbientLight(0xffe9a8, 0.35));
 const poolLights = [];
 for (let i = 0; i < 6; i++) {
-  const p = new THREE.PointLight(0xfff0b8, 14, 17, 1.8);
+  const p = new THREE.PointLight(0xfff0b8, 20, 24, 1.8);
   scene.add(p); poolLights.push(p);
 }
 const flashlight = new THREE.SpotLight(0xfff6d8, 0, 30, 0.55, 0.45, 1.2);
@@ -211,12 +226,23 @@ function generateMaze() {
     visited[y + dy][x + dx] = true;
     stack.push([x + dx, y + dy]);
   }
-  // 打通一些牆形成迴圈（後室的房間感）
-  for (let i = 0; i < GRID * GRID * 0.16; i++) {
-    const x = 1 + ((Math.random() * (GRID - 2)) | 0), y = 1 + ((Math.random() * (GRID - 2)) | 0);
-    if (Math.random() < 0.5) { walls[y][x].e = false; walls[y][x + 1].w = false; }
-    else { walls[y][x].s = false; walls[y + 1][x].n = false; }
+  // 大量打通內牆：寬走廊、少死路，空間開闊（外圈邊界保留）
+  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
+    if (x < GRID - 1 && Math.random() < 0.42) { walls[y][x].e = false; walls[y][x + 1].w = false; }
+    if (y < GRID - 1 && Math.random() < 0.42) { walls[y][x].s = false; walls[y + 1][x].n = false; }
   }
+  // 挖出數間大房間（2×2 ~ 4×3 格全打通）
+  const carveRoom = (rx, ry, rw, rh) => {
+    for (let y = ry; y < ry + rh; y++) for (let x = rx; x < rx + rw; x++) {
+      if (x < rx + rw - 1) { walls[y][x].e = false; walls[y][x + 1].w = false; }
+      if (y < ry + rh - 1) { walls[y][x].s = false; walls[y + 1][x].n = false; }
+    }
+  };
+  for (let i = 0; i < 7; i++) {
+    const rw = 2 + ((Math.random() * 3) | 0), rh = 2 + ((Math.random() * 2) | 0);
+    carveRoom((Math.random() * (GRID - rw)) | 0, (Math.random() * (GRID - rh)) | 0, rw, rh);
+  }
+  carveRoom(0, 0, 3, 3);   // 出生區保證開闊，不被牆包住
   const half = GRID * CELL / 2;
   const segs = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
@@ -244,7 +270,7 @@ function generateMaze() {
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(GRID * CELL, GRID * CELL), ceilMat);
   ceil.rotation.x = Math.PI / 2; ceil.position.y = WALL_H; mazeGroup.add(ceil);
   // 日光燈面板
-  const panelGeo = new THREE.BoxGeometry(1.7, 0.07, 0.55);
+  const panelGeo = new THREE.BoxGeometry(2.3, 0.07, 0.7);
   const panelMat = new THREE.MeshBasicMaterial({ color:0xfff6cf });
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
@@ -431,7 +457,8 @@ const G = {
   enemies:[], pickups:[], projectiles:[], tracers:[],
   spawnQueue:0, spawnTimer:0, waveState:'idle', waveTimer:0,
   weapons:{}, current:'rifle', fireCd:0, reloadTimer:0,
-  yaw:0, pitch:0, recoil:0, bobT:0, shake:0,
+  yaw:0, pitch:0, recoil:0, gunKick:0, bloom:0, bobT:0, shake:0,
+  velY:0, onGround:true, particles:[],
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
   warnCd:0, msgTimer:0, time:0
 };
@@ -452,6 +479,7 @@ function startGame() {
   for (const p of G.pickups) scene.remove(p.mesh);
   for (const p of G.projectiles) scene.remove(p.mesh);
   G.enemies = []; G.pickups = []; G.projectiles = []; G.tracers = [];
+  for (const pt of G.particles) scene.remove(pt.points); G.particles = [];
   const [sx, sz] = cellCenter(1, 1);
   playerPos.set(sx, 1.62, sz);
   G.yaw = Math.PI * 0.75; G.pitch = 0;
@@ -459,6 +487,7 @@ function startGame() {
   G.almond = loadout.almond + (loadout.gear === 'almond' ? 2 : 0);
   G.wave = 0; G.score = 0; G.kills = 0;
   G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
+  G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
   flashlight.intensity = loadout.gear === 'flashlight' ? 60 : 22;
   flashlight.distance = loadout.gear === 'flashlight' ? 42 : 26;
   resetWeapons();
@@ -504,8 +533,9 @@ function spawnEnemy() {
   const mesh = buildEnemyMesh(type);
   mesh.group.position.set(x, 0, z);
   scene.add(mesh.group);
+  mesh.parts.forEach(part => { part.material = part.material.clone(); });
   const enemy = {
-    type, mesh, hp:base.hp * hpScale, maxHp:base.hp * hpScale,
+    type, mesh, hp:base.hp * hpScale, maxHp:base.hp * hpScale, kx:0, kz:0,
     speed:base.speed * rand(0.9, 1.1) * (1 + Math.min(0.35, G.wave * 0.02)),
     damage:base.damage, score:base.score, radius:base.radius,
     range:base.range, atkCd:0, flash:0, walkT:rand(0, 9), dead:false
@@ -571,17 +601,22 @@ function tryFire() {
   if (st.mag <= 0) { AudioSys.dryFire(); G.fireCd = 0.3; startReload(); return; }
   st.mag--;
   G.fireCd = w.interval;
-  G.recoil = Math.min(0.09, G.recoil + w.kick);
-  G.pitch = clamp(G.pitch + w.kick * 0.55, -1.45, 1.45);
+  G.recoil = Math.min(0.16, G.recoil + w.kick);              // 視角上抬（逐漸回復）
+  G.gunKick = Math.min(0.22, G.gunKick + w.kick * 1.7);      // 槍身後退/上跳
+  G.bloom = Math.min(0.05, G.bloom + w.kick * 0.35);         // 準心擴散
+  G.pitch = clamp(G.pitch + w.kick * 0.35, -1.45, 1.45);    // 部分後座力留在視角
+  G.yaw += rand(-1, 1) * w.kick * 0.16;                      // 水平抖動
+  G.shake = Math.min(0.35, G.shake + w.kick * 0.7);
   muzzleFlash.material.opacity = 0.95;
   muzzleFlash.rotation.z = rand(0, Math.PI);
-  muzzleFlash.scale.setScalar(rand(0.8, 1.35));
+  muzzleFlash.scale.setScalar(rand(0.9, 1.5) * (G.current === 'sniper' || G.current === 'shotgun' ? 1.5 : 1));
   muzzleLight.intensity = 26;
   AudioSys.shoot(G.current);
   const origin = camera.getWorldPosition(new THREE.Vector3());
   for (let i = 0; i < w.pellets; i++) {
+    const sp = w.spread + G.bloom;
     const dir = new THREE.Vector3(
-      rand(-w.spread, w.spread), rand(-w.spread, w.spread), -1).normalize()
+      rand(-sp, sp), rand(-sp, sp), -1).normalize()
       .applyQuaternion(camera.quaternion);
     shootRay(origin, dir, w.damage);
   }
@@ -598,7 +633,10 @@ function shootRay(origin, dir, damage) {
   if (hits.length) {
     const enemy = hits[0].object.userData.enemy;
     endDist = hits[0].distance;
-    hitEnemy(enemy, damage);
+    hitEnemy(enemy, damage, dir, hits[0].point);
+  } else if (wallDist < 80) {
+    spawnParticles(origin.clone().add(dir.clone().multiplyScalar(wallDist)),
+      0xd8c98d, 6, 1.6, 0.35);   // 彈著點塵霧
   }
   spawnTracer(origin, dir, endDist);
 }
@@ -611,10 +649,29 @@ function spawnTracer(origin, dir, dist) {
   scene.add(line);
   G.tracers.push({ line, life:0.06 });
 }
-function hitEnemy(enemy, damage) {
+function spawnParticles(at, color, count, speed, life) {
+  const pos = new Float32Array(count * 3), vel = [];
+  for (let i = 0; i < count; i++) {
+    pos.set([at.x, at.y, at.z], i * 3);
+    vel.push(new THREE.Vector3(rand(-1, 1), rand(-0.4, 1.1), rand(-1, 1))
+      .normalize().multiplyScalar(speed * rand(0.4, 1.1)));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({
+    color, size:0.09, transparent:true, opacity:0.95, depthWrite:false }));
+  scene.add(points);
+  G.particles.push({ points, vel, life, maxLife:life });
+}
+function hitEnemy(enemy, damage, dir, point) {
   if (enemy.dead) return;
   enemy.hp -= damage;
-  enemy.flash = 0.09;
+  enemy.flash = 0.12;
+  if (dir) {   // 擊退（重型敵人抗性高）
+    const kb = damage * 0.045 / (enemy.type === 'bacteria' ? 2.2 : 1);
+    enemy.kx += dir.x * kb; enemy.kz += dir.z * kb;
+  }
+  if (point) spawnParticles(point, 0x2a2a2e, 8, 2.4, 0.45);
   const hm = $('hitmarker');
   hm.className = enemy.hp <= 0 ? 'kill' : '';
   hm.style.opacity = 1;
@@ -624,6 +681,10 @@ function hitEnemy(enemy, damage) {
     G.kills++;
     G.score += enemy.score;
     AudioSys.kill();
+    G.shake = Math.min(0.4, G.shake + 0.12);
+    const kp = enemy.mesh.group.position.clone(); kp.y = 1.3;
+    spawnParticles(kp, 0x111114, 42, 4.2, 0.8);      // 擊殺碎裂
+    spawnParticles(kp, 0xf7dc6f, 18, 3.0, 0.6);
     dropPickup(enemy.mesh.group.position.x, enemy.mesh.group.position.z);
     showMessage('擊殺' + ENEMY_TYPES[enemy.type].name + ' +' + enemy.score);
   } else AudioSys.hit();
@@ -704,9 +765,9 @@ function animate() {
 function updateMenuCamera(dt) {
   menuT += dt * 0.055;
   const r = 13;
-  camera.position.set(Math.cos(menuT) * r, 1.7 + Math.sin(menuT * 2.3) * 0.25,
+  camera.position.set(Math.cos(menuT) * r, 2.1 + Math.sin(menuT * 2.3) * 0.3,
     Math.sin(menuT) * r);
-  camera.lookAt(Math.cos(menuT + 0.9) * r, 1.45, Math.sin(menuT + 0.9) * r);
+  camera.lookAt(Math.cos(menuT + 0.9) * r, 1.8, Math.sin(menuT + 0.9) * r);
   gunGroup.visible = false;
   placePoolLights(camera.position);
   if (Math.random() < dt * 0.5) flickerOverlay();
@@ -722,7 +783,7 @@ function placePoolLights(center) {
     .sort((a, b) => a.d - b.d).slice(0, poolLights.length);
   sorted.forEach(({ p }, i) => {
     poolLights[i].position.set(p.x, WALL_H - 0.35, p.z);
-    poolLights[i].intensity = 13 + Math.sin(G.time * 47 + i * 9) * 0.8;
+    poolLights[i].intensity = 19 + Math.sin(G.time * 47 + i * 9) * 1.1;
   });
 }
 function updateGame(dt) {
@@ -738,21 +799,34 @@ function updateGame(dt) {
   playerPos.x += (mx * cos + mz * sin) * speed * dt;
   playerPos.z += (-mx * sin + mz * cos) * speed * dt;
   collide(playerPos, 0.42);
+  // 跳躍：重力 + 落地（眼高 1.62，跳高約 1.15m，頭頂遠低於 4.6m 天花板）
+  if (!G.onGround) {
+    G.velY -= 22 * dt;
+    playerPos.y += G.velY * dt;
+    if (playerPos.y <= 1.62) {
+      playerPos.y = 1.62; G.velY = 0; G.onGround = true;
+      G.shake = Math.min(0.3, G.shake + 0.05);   // 落地輕震
+    }
+  }
   const moving = len > 0.1;
-  if (moving) G.bobT += dt * (sprint ? 11 : 8);
+  if (moving && G.onGround) G.bobT += dt * (sprint ? 11 : 8);
   G.shake = Math.max(0, G.shake - dt * 1.6);
-  G.recoil = Math.max(0, G.recoil - dt * 0.35);
+  G.recoil *= Math.max(0, 1 - dt * 7);        // 視角後座力回復
+  G.gunKick *= Math.max(0, 1 - dt * 9);       // 槍身回復
+  G.bloom = Math.max(0, G.bloom - dt * 0.06); // 準心擴散回復
+  $('crosshair').style.setProperty('--spread', (G.bloom * 900).toFixed(1) + 'px');
   camera.position.set(
     playerPos.x + rand(-1, 1) * G.shake * 0.05,
-    1.62 + (moving ? Math.sin(G.bobT) * 0.035 : 0) + rand(-1, 1) * G.shake * 0.05,
+    playerPos.y + (moving && G.onGround ? Math.sin(G.bobT) * 0.035 : 0)
+      + rand(-1, 1) * G.shake * 0.05,
     playerPos.z);
   camera.rotation.order = 'YXZ';
   camera.rotation.y = G.yaw;
   camera.rotation.x = G.pitch + G.recoil;
-  gunGroup.position.z = -0.55 + G.recoil * 1.6;
-  gunGroup.position.y = -0.24 + (moving ? Math.sin(G.bobT * 1.0) * 0.012 : 0)
-    - (G.reloadTimer > 0 ? 0.09 : 0);
-  gunGroup.rotation.x = G.recoil * 2.2 + (G.reloadTimer > 0 ? 0.5 : 0);
+  gunGroup.position.z = -0.55 + G.gunKick * 0.55;
+  gunGroup.position.y = -0.24 + (moving && G.onGround ? Math.sin(G.bobT) * 0.012 : 0)
+    + G.gunKick * 0.16 - (G.reloadTimer > 0 ? 0.09 : 0);
+  gunGroup.rotation.x = G.gunKick * 1.5 + (G.reloadTimer > 0 ? 0.5 : 0);
   if (muzzleFlash) muzzleFlash.material.opacity =
     Math.max(0, muzzleFlash.material.opacity - dt * 14);
   if (muzzleLight) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 260);
@@ -787,6 +861,24 @@ function updateGame(dt) {
     G.waveTimer -= dt;
     if (G.waveTimer <= 0) nextWave();
   }
+  for (let i = G.particles.length - 1; i >= 0; i--) {
+    const pt = G.particles[i];
+    pt.life -= dt;
+    const attr = pt.points.geometry.attributes.position;
+    for (let j = 0; j < pt.vel.length; j++) {
+      pt.vel[j].y -= 6.5 * dt;
+      attr.array[j * 3] += pt.vel[j].x * dt;
+      attr.array[j * 3 + 1] = Math.max(0.03, attr.array[j * 3 + 1] + pt.vel[j].y * dt);
+      attr.array[j * 3 + 2] += pt.vel[j].z * dt;
+    }
+    attr.needsUpdate = true;
+    pt.points.material.opacity = Math.max(0, pt.life / pt.maxLife) * 0.95;
+    if (pt.life <= 0) {
+      scene.remove(pt.points);
+      pt.points.geometry.dispose(); pt.points.material.dispose();
+      G.particles.splice(i, 1);
+    }
+  }
   updateEnemies(dt);
   updatePickups(dt);
   updateProjectiles(dt);
@@ -820,13 +912,27 @@ function updateEnemies(dt) {
     e.walkT += dt * e.speed * 2.2;
     e.mesh.group.position.y = Math.abs(Math.sin(e.walkT)) * 0.07;
     e.mesh.group.rotation.z = Math.sin(e.walkT) * 0.045;
+    if (Math.abs(e.kx) > 0.01 || Math.abs(e.kz) > 0.01) {
+      pos.x += e.kx * dt; pos.z += e.kz * dt;
+      e.kx *= Math.max(0, 1 - dt * 7); e.kz *= Math.max(0, 1 - dt * 7);
+      collide(pos, e.radius);
+    }
     if (e.flash > 0) {
       e.flash -= dt;
-      e.mesh.parts.forEach(p => {
-        if (p.material.emissive) p.material = p.material;
+      const k = Math.max(0, e.flash / 0.12);
+      e.mesh.parts.forEach(part => {
+        if (part.material.emissive) {
+          part.material.emissive.setRGB(k, k, k * 0.9);
+          part.material.emissiveIntensity = 0.85;
+        }
       });
-      e.mesh.group.scale.setScalar(1.06);
-    } else e.mesh.group.scale.setScalar(1);
+      e.mesh.group.scale.setScalar(1 + k * 0.07);
+    } else {
+      e.mesh.parts.forEach(part => {
+        if (part.material.emissive) part.material.emissiveIntensity = 0;
+      });
+      e.mesh.group.scale.setScalar(1);
+    }
     const base = ENEMY_TYPES[e.type];
     let spd = e.speed;
     if (e.type === 'smiler' && loadout.gear === 'flashlight' && dist < 12) spd *= 0.55;
@@ -1007,17 +1113,15 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('mousemove', e => {
   if (G.state !== 'playing' || document.pointerLockElement !== canvas) return;
   const s = 0.0021 * settings.sens;
+  // movementX>0（往右）→ yaw 減小 → 視角右轉；movementY<0（往上）→ pitch 增加 → 抬頭
   G.yaw -= e.movementX * s;
-  G.pitch -= e.movementY * s * (settings.invertY ? -1 : 1);
+  G.pitch += (settings.invertY ? e.movementY : -e.movementY) * s;
   G.pitch = clamp(G.pitch, -1.45, 1.45);
 });
 function lockPointer() {
   if (IS_TOUCH) return;
-  const p = canvas.requestPointerLock({ unadjustedMovement:true });
-  if (p && p.catch) p.catch(() => {
-    const p2 = canvas.requestPointerLock();
-    if (p2 && p2.catch) p2.catch(() => {});
-  });
+  const p = canvas.requestPointerLock();
+  if (p && p.catch) p.catch(() => {});
 }
 canvas.addEventListener('click', () => {
   if (G.state === 'playing' && document.pointerLockElement !== canvas) lockPointer();
@@ -1036,9 +1140,17 @@ document.addEventListener('wheel', () => {
   if (G.state !== 'playing') return;
   switchWeapon(G.current === loadout.weapon ? 'pistol' : loadout.weapon);
 });
+function tryJump() {
+  if (G.state === 'playing' && G.onGround) {
+    G.velY = 7.1; G.onGround = false;
+    AudioSys.burst(0.08, 500, 0.12);
+  }
+}
 document.addEventListener('keydown', e => {
+  if (e.code === 'Space') e.preventDefault();
   G.keys[e.code] = true;
   if (G.state !== 'playing') return;
+  if (e.code === 'Space' && !e.repeat) tryJump();
   if (e.code === 'KeyR') startReload();
   else if (e.code === 'Digit1') switchWeapon(loadout.weapon);
   else if (e.code === 'Digit2') switchWeapon('pistol');
@@ -1080,7 +1192,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
       } else if (t.identifier === lookId && G.state === 'playing') {
         const s = 0.0042 * settings.sens;
         G.yaw -= (t.clientX - lastX) * s;
-        G.pitch -= (t.clientY - lastY) * s * (settings.invertY ? -1 : 1);
+        G.pitch += (settings.invertY ? (t.clientY - lastY) : -(t.clientY - lastY)) * s;
         G.pitch = clamp(G.pitch, -1.45, 1.45);
         lastX = t.clientX; lastY = t.clientY;
       }
@@ -1110,6 +1222,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
     switchWeapon(G.current === loadout.weapon ? 'pistol' : loadout.weapon));
   hold('btn-touch-almond', () => drinkAlmond());
   hold('btn-touch-pause', () => pauseGame());
+  hold('btn-touch-jump', () => tryJump());
 })();
 
 /* ---------------- 按鈕 ---------------- */
@@ -1137,6 +1250,7 @@ buildGun(loadout.weapon);
 gunGroup.visible = false;
 applyQuality();
 bindSettings();
+renderSettings();
 renderMenuLoadout();
 showScreen('screen-menu');
 animate();
