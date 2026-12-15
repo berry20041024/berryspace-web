@@ -42,24 +42,24 @@ const ENEMY_TYPES = {
    Level 1 是沒有實體的層級，碎片全靠事件。 */
 const LEVELS = [
   { name:'Level 0', sub:'黃色房間', layoutSeed:20261216, need:5, hasEntities:true,
-    openRate:0.42, rooms:12, normal:7, elite:4, miniboss:1, boss:1, eventShards:3,
+    openRate:0.42, rooms:56, normal:14, elite:6, miniboss:2, boss:1, eventShards:5,
     types:['bacteria','hound','bacteria','hound','smiler'],
     bg:0x2a2105, fog:0x3a2f0a, fogD:0.024, wallTint:0xffffff, floorTint:0xffffff, ceilTint:0xffffff,
     hemiSky:0xfff2c0, hemiGround:0x4a3a10, hemiI:0.85, amb:0xffe9a8, ambI:0.35, panel:0xfff6cf,
-    portals:[[[0,9],[39,29]],[[29,0],[9,39]]] },
+    portals:[[[0,20],[87,64]],[[64,0],[20,87]],[[0,66],[87,22]]] },
   { name:'Level 1', sub:'混凝土停車場', layoutSeed:71120261, need:6, hasEntities:false,
-    openRate:0.5, rooms:16, normal:0, elite:0, miniboss:0, boss:0, eventShards:12,
+    openRate:0.5, rooms:76, normal:0, elite:0, miniboss:0, boss:0, eventShards:18,
     types:[], pillars:true,
     bg:0x0d0f10, fog:0x14181a, fogD:0.028, wallTint:0x8a8f94, floorTint:0x555a5e, ceilTint:0x6a6e72,
     hemiSky:0xcfd8dc, hemiGround:0x22282a, hemiI:0.55, amb:0xb8c4c8, ambI:0.22, panel:0xe8f2f2,
-    portals:[[[0,29],[39,9]],[[9,0],[29,39]]] },
+    portals:[[[0,64],[87,20]],[[20,0],[64,87]],[[66,0],[22,87]]] },
   { name:'Level 2', sub:'維修通道', layoutSeed:22261216, need:6, hasEntities:true,
-    openRate:0.16, rooms:6, normal:7, elite:5, miniboss:1, boss:1, eventShards:3,
+    openRate:0.16, rooms:28, normal:14, elite:8, miniboss:2, boss:1, eventShards:5,
     types:['hound','smiler','hound','bacteria','smiler'],
     bg:0x0a0806, fog:0x171008, fogD:0.036, wallTint:0x9a7a5c, floorTint:0x6a5a48, ceilTint:0x7a6a58,
     hemiSky:0xffe0b0, hemiGround:0x2a1a08, hemiI:0.5, amb:0xffd9a0, ambI:0.18, panel:0xffe2b0,
     pipes:true,
-    portals:[[[0,18],[39,20]],[[18,0],[20,39]]] }
+    portals:[[[0,38],[87,44]],[[38,0],[44,87]],[[0,72],[87,14]]] }
 ];
 const RANK = {
   normal:  { label:'',       hp:1,   dmg:1,   speed:1,    scale:1,    shards:0, glow:0x000000, glowI:0 },
@@ -236,7 +236,7 @@ function loadTex(url, rx, ry) {
   t.anisotropy = 4;
   return t;
 }
-const CELL = 5.2, GRID = 40, WALL_H = 4.6;   // 40×40 格 ≈ 208m 見方，探索距離足夠   // 大格子 + 高天花板：大房間感
+const CELL = 5.2, GRID = 88, WALL_H = 4.6;   // 88×88 格 ≈ 458m 見方，沿邊步行繞路 ≥2 分鐘（模擬驗證）   // 大格子 + 高天花板：大房間感
 const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
 const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
 const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
@@ -344,7 +344,7 @@ function generateMaze(seed, cfg) {
   const panelMat = new THREE.MeshBasicMaterial({ color:cfg.panel });
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
-    if ((x + y) % 2 === 0 && rng() < 0.85)
+    if ((x + y) % 2 === 0 && rng() < 0.62)   // 大圖降低遠處燈具密度（InstancedMesh＋霧效遮擋）
       spots.push([x * CELL - half + CELL / 2, y * CELL - half + CELL / 2]);
   const panels = new THREE.InstancedMesh(panelGeo, panelMat, spots.length);
   spots.forEach(([x, z], i) => {
@@ -355,7 +355,7 @@ function generateMaze(seed, cfg) {
   });
   mazeGroup.add(panels);
   // 少數獨立閃爍燈
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 16; i++) {
     const p = spots[(rng() * spots.length) | 0];
     const mesh = new THREE.Mesh(panelGeo,
       new THREE.MeshBasicMaterial({ color:cfg.panel }));
@@ -387,7 +387,7 @@ function generateMaze(seed, cfg) {
     const pipeMat2 = new THREE.MeshStandardMaterial({ color:0x8a3324, roughness:0.65, metalness:0.4 });
     let placed = 0;
     for (const seg of wallSegs) {
-      if (placed >= 26 || rng() < 0.72) continue;
+      if (placed >= 88 || rng() < 0.72) continue;
       if (Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01) continue;
       placed++;
       const nx = seg.rot === 1 ? 1 : 0, nz = seg.rot === 0 ? 1 : 0;
@@ -431,7 +431,7 @@ function generateMaze(seed, cfg) {
     }
     const chosenB = [];
     for (const cand of boundary) {
-      if (chosenB.length >= 20) break;
+      if (chosenB.length >= 44) break;
       if (chosenB.some(c => Math.hypot(c.seg.x - cand.seg.x, c.seg.z - cand.seg.z) < CELL * 2.2)) continue;
       chosenB.push(cand);
     }
@@ -462,7 +462,7 @@ function generateMaze(seed, cfg) {
     }
     let placedDead = 0;
     for (const [cx, cy, w] of deadEnds) {
-      if (placedDead >= 12) break;
+      if (placedDead >= 40) break;
       if ([...blockedCells].some(k => {
         const [bx, by] = k.split(',').map(Number);
         return Math.abs(bx - cx) + Math.abs(by - cy) < 4;
@@ -596,8 +596,38 @@ function addPropBox(x, z, rotY, width, depth, minY, maxY) {
   const hw = (facingX ? depth : width) / 2, hd = (facingX ? width : depth) / 2;
   propBoxes.push({ minX:x - hw, maxX:x + hw, minZ:z - hd, maxZ:z + hd, minY, maxY });
 }
-function collide(pos, radius) {
+/* 碰撞空間索引：64×64 大圖牆盒數千個，用格子分桶只查附近。
+   盒子數量改變時（換層/生成物件）自動重建。 */
+let boxGrid = new Map(), boxGridCount = -1;
+function ensureBoxGrid() {
+  const total = wallBoxes.length + propBoxes.length;
+  if (total === boxGridCount) return;
+  boxGridCount = total; boxGrid = new Map();
+  const half = GRID * CELL / 2;
   for (const list of [wallBoxes, propBoxes]) for (const b of list) {
+    const x0 = clamp(Math.floor((b.minX + half) / CELL), 0, GRID - 1);
+    const x1 = clamp(Math.floor((b.maxX + half) / CELL), 0, GRID - 1);
+    const z0 = clamp(Math.floor((b.minZ + half) / CELL), 0, GRID - 1);
+    const z1 = clamp(Math.floor((b.maxZ + half) / CELL), 0, GRID - 1);
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      const k = cx + ',' + cz;
+      if (!boxGrid.has(k)) boxGrid.set(k, []);
+      boxGrid.get(k).push(b);
+    }
+  }
+}
+function boxesNear(x, z) {
+  ensureBoxGrid();
+  const [cx, cy] = cellOf(x, z);
+  const out = new Set();
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    const list = boxGrid.get((cx + dx) + ',' + (cy + dz));
+    if (list) for (const b of list) out.add(b);
+  }
+  return out;
+}
+function collide(pos, radius) {
+  for (const b of boxesNear(pos.x, pos.z)) {
     // 寬相位早退：盒子數量增加後每幀檢查仍便宜
     if (pos.x < b.minX - radius || pos.x > b.maxX + radius ||
         pos.z < b.minZ - radius || pos.z > b.maxZ + radius) continue;
@@ -621,7 +651,15 @@ function collide(pos, radius) {
 }
 function rayWallDist(origin, dir, maxDist) {
   let best = maxDist;
-  for (const list of [wallBoxes, propBoxes]) for (const b of list) {
+  // 沿射線取樣格子，只檢查經過格子附近的盒子（大圖效能）
+  ensureBoxGrid();
+  const cand = new Set();
+  const steps = Math.ceil(maxDist / (CELL * 0.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.min(maxDist, i * CELL * 0.5);
+    for (const b of boxesNear(origin.x + dir.x * t, origin.z + dir.z * t)) cand.add(b);
+  }
+  for (const b of cand) {
     let tmin = 0, tmax = best;
     // X slab
     if (Math.abs(dir.x) < 1e-8) { if (origin.x < b.minX || origin.x > b.maxX) continue; }
@@ -962,7 +1000,7 @@ function showBanner(text) {
 }
 /* 探索世界生成（種子化：多人所有人同一張圖） */
 function farCell(minDist) {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 900; i++) {
     const cx = (rng() * GRID) | 0, cy = (rng() * GRID) | 0;
     if (Math.hypot(cx - 1, cy - 1) >= minDist && !blockedCells.has(cx + ',' + cy))
       return [cx, cy];
@@ -1030,7 +1068,7 @@ function buildWorld(seed, cfg) {
   };
   // 出口門（離出生點夠遠）
   {
-    const spot = placeOnWall(24, 0.24, 0.01, true);
+    const spot = placeOnWall(56, 0.24, 0.01, true);
     const x = spot.x, z = spot.z;
     G.exitPos = { x, z };
     const g = new THREE.Group();
@@ -1054,7 +1092,7 @@ function buildWorld(seed, cfg) {
     addItem('exit', x, z, g, '出口門');
   }
   // 杏仁水 ×9、彈藥箱 ×9
-  for (let i = 0; i < (cfg.hasEntities ? 14 : 16); i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 60 : 70); i++) {
     const { x, z } = placeNearWall(3, 0.45);
     const g = new THREE.Group();
     const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
@@ -1066,7 +1104,7 @@ function buildWorld(seed, cfg) {
     cap.position.y = 0.47; g.add(cap);
     addItem('almond', x, z, g, '杏仁水');
   }
-  for (let i = 0; i < (cfg.hasEntities ? 14 : 8); i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 60 : 36); i++) {
     const spot = placeNearWall(3, 0.45);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -1078,7 +1116,7 @@ function buildWorld(seed, cfg) {
     addItem('ammo', x, z, g, '彈藥箱');
   }
   // 補給櫃（E 互動開出隨機補給/事件）
-  for (let i = 0; i < (cfg.hasEntities ? 9 : 14); i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 40 : 60); i++) {
     const spot = placeOnWall(5, 0.55, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -1093,7 +1131,7 @@ function buildWorld(seed, cfg) {
     addItem('cabinet', x, z, g, '補給櫃');
   }
   // 假出口門（事件）
-  for (let i = 0; i < (cfg.hasEntities ? 6 : 8); i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 26 : 34); i++) {
     const spot = placeOnWall(6, 0.16, 0.01);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -1107,7 +1145,7 @@ function buildWorld(seed, cfg) {
     addItem('fakedoor', x, z, g, '奇怪的門');
   }
   // 異常窗戶（事件）
-  for (let i = 0; i < (cfg.hasEntities ? 6 : 10); i++) {
+  for (let i = 0; i < (cfg.hasEntities ? 26 : 44); i++) {
     const spot = placeOnWall(6, 0.05, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -1121,13 +1159,13 @@ function buildWorld(seed, cfg) {
       new THREE.MeshStandardMaterial({ color:0x4a3a18 }));
     barH.position.y = 2.1; g.add(barH);
     const light = new THREE.PointLight(0xd8ecff, 12, 11, 1.8);
-    light.position.set(0, 2.1, 0.8); g.add(light);
+    light.position.set(0, 2.1, 0.8); if (i < 6) g.add(light);   // 大圖限制點光源數量（其餘靠自發光窗面）
     g.rotation.y = spot.rotY;
     addPropBox(x, z, spot.rotY, 1.7, 0.10, 1.05, 3.15);   // 窗面＋窗框，貼牆薄盒
     addItem('window', x, z, g, '異常窗戶');
   }
   // 牆上塗鴉（地標提示）
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 70; i++) {
     const spot = placeOnWall(3, 0, 0.02);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
@@ -1140,7 +1178,7 @@ function buildWorld(seed, cfg) {
   }
   // 閃爍異常燈光區（靠近理智下降）
   const usedPanels = new Set();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 34; i++) {
     const cands = lightPanels.map((lp, idx) => ({ lp, idx }))
       .filter(({ lp, idx }) => !usedPanels.has(idx) &&
         Math.hypot(lp.x - spawnX, lp.z - spawnZ) / CELL >= 6);
@@ -1153,7 +1191,7 @@ function buildWorld(seed, cfg) {
       new THREE.MeshBasicMaterial({ color:0xffd0d0 }));
     panel.position.y = WALL_H - 0.16; g.add(panel);   // 貼在既有燈具正下方，不浮空
     const light = new THREE.PointLight(0xffb0b0, 14, 14, 1.8);
-    light.position.y = WALL_H - 0.6; g.add(light);
+    light.position.y = WALL_H - 0.6; if (i < 8) g.add(light);   // 大圖限制點光源數量
     const it = addItem('anomaly', x, z, g, '異常燈光');
     it.light = light; it.panel = panel;
   }
@@ -1249,10 +1287,10 @@ function spawnInitialEnemies(cfg) {
   if (!cfg.hasEntities) return;   // 無實體層：碎片全靠事件
   const extra = MP.active ? Math.max(0, MP.players.length - 1) : 0;
   const plan = [];
-  for (let i = 0; i < cfg.normal + extra; i++) plan.push(['normal', 10]);
-  for (let i = 0; i < cfg.elite; i++) plan.push(['elite', 15]);
-  for (let i = 0; i < cfg.miniboss; i++) plan.push(['miniboss', 21]);
-  for (let i = 0; i < cfg.boss; i++) plan.push(['boss', 27]);
+  for (let i = 0; i < cfg.normal + extra; i++) plan.push(['normal', 20]);
+  for (let i = 0; i < cfg.elite; i++) plan.push(['elite', 34]);
+  for (let i = 0; i < cfg.miniboss; i++) plan.push(['miniboss', 48]);
+  for (let i = 0; i < cfg.boss; i++) plan.push(['boss', 62]);
   plan.forEach(([rank, minDist], i) => {
     const [cx, cy] = farCell(minDist);
     const [x, z] = cellCenter(cx, cy);
