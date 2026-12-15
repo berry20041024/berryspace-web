@@ -821,8 +821,7 @@ function updateGame(dt) {
       + rand(-1, 1) * G.shake * 0.05,
     playerPos.z);
   camera.rotation.order = 'YXZ';
-  camera.rotation.y = G.yaw;
-  camera.rotation.x = G.pitch + G.recoil;
+  camera.rotation.set(G.pitch + G.recoil, G.yaw, 0);  // z 必須歸零，否則主畫面 lookAt 的 roll 會讓畫面上下顛倒
   gunGroup.position.z = -0.55 + G.gunKick * 0.55;
   gunGroup.position.y = -0.24 + (moving && G.onGround ? Math.sin(G.bobT) * 0.012 : 0)
     + G.gunKick * 0.16 - (G.reloadTimer > 0 ? 0.09 : 0);
