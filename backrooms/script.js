@@ -228,12 +228,12 @@ flashlight.target.position.set(0, 0, -6);
 camera.add(flashlight.target);
 
 /* ---------------- 迷宮生成 ---------------- */
-let mazeGroup = null, wallBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [];
+let mazeGroup = null, wallBoxes = [], propBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [];
 function generateMaze(seed) {
   rng = mulberry32(seed || 12345);
   if (mazeGroup) { scene.remove(mazeGroup); }
   mazeGroup = new THREE.Group();
-  wallBoxes = []; lightPanels = []; flickerPanels = [];
+  wallBoxes = []; propBoxes = []; lightPanels = []; flickerPanels = [];
   // 遞迴回溯迷宮
   const visited = Array.from({ length:GRID }, () => Array(GRID).fill(false));
   const walls = Array.from({ length:GRID }, () =>
@@ -326,8 +326,19 @@ function cellCenter(cx, cy) {
   const half = GRID * CELL / 2;
   return [cx * CELL - half + CELL / 2, cy * CELL - half + CELL / 2];
 }
+/* 奇特物件碰撞盒：與牆盒同為 2D AABB，另帶高度範圍供射線/投射物判定。
+   位置由種子生成的物件座標決定（不消耗 rng），多人房主/客人一致。 */
+function addPropBox(x, z, rotY, width, depth, minY, maxY) {
+  // rotY 為物件正面（local +z）朝向，軸向對齊：朝 ±x 時寬深互換
+  const facingX = Math.abs(Math.sin(rotY)) > Math.abs(Math.cos(rotY));
+  const hw = (facingX ? depth : width) / 2, hd = (facingX ? width : depth) / 2;
+  propBoxes.push({ minX:x - hw, maxX:x + hw, minZ:z - hd, maxZ:z + hd, minY, maxY });
+}
 function collide(pos, radius) {
-  for (const b of wallBoxes) {
+  for (const list of [wallBoxes, propBoxes]) for (const b of list) {
+    // 寬相位早退：盒子數量增加後每幀檢查仍便宜
+    if (pos.x < b.minX - radius || pos.x > b.maxX + radius ||
+        pos.z < b.minZ - radius || pos.z > b.maxZ + radius) continue;
     const nx = clamp(pos.x, b.minX, b.maxX), nz = clamp(pos.z, b.minZ, b.maxZ);
     const dx = pos.x - nx, dz = pos.z - nz, d2 = dx * dx + dz * dz;
     if (d2 < radius * radius) {
@@ -348,7 +359,7 @@ function collide(pos, radius) {
 }
 function rayWallDist(origin, dir, maxDist) {
   let best = maxDist;
-  for (const b of wallBoxes) {
+  for (const list of [wallBoxes, propBoxes]) for (const b of list) {
     let tmin = 0, tmax = best;
     // X slab
     if (Math.abs(dir.x) < 1e-8) { if (origin.x < b.minX || origin.x > b.maxX) continue; }
@@ -365,11 +376,11 @@ function rayWallDist(origin, dir, maxDist) {
       tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
       if (tmin > tmax) continue;
     }
-    if (origin.y < 0 || origin.y > WALL_H) {
-      // 射線高度超出牆面時檢查 y 交點
-      const ty = dir.y > 0 ? (WALL_H - origin.y) / dir.y : (0 - origin.y) / dir.y;
-      if (tmin < ty) continue;
-    }
+    // 高度範圍：牆盒 0..WALL_H，物件盒用自己的 minY..maxY（射過櫃頂不擋）
+    const yLo = b.minY !== undefined ? b.minY : 0;
+    const yHi = b.maxY !== undefined ? b.maxY : WALL_H;
+    const ya = origin.y + dir.y * tmin, yb = origin.y + dir.y * tmax;
+    if (Math.max(ya, yb) < yLo || Math.min(ya, yb) > yHi) continue;
     if (tmin > 0 && tmin < best) best = tmin;
   }
   return best;
@@ -643,6 +654,7 @@ function buildWorld(seed) {
     const light = new THREE.PointLight(0xffe9a8, 16, 13, 1.8);
     light.position.set(0, 2.6, 1.2); g.add(light);
     g.rotation.y = spot.rotY;
+    addPropBox(x, z, spot.rotY, 1.7, 0.30, 0, 3.1);   // 門框 1.7 寬，含門扇凸出
     addItem('exit', x, z, g, '出口門');
   }
   // 記憶碎片 ×12（需要 5）
@@ -695,6 +707,7 @@ function buildWorld(seed) {
       new THREE.MeshBasicMaterial({ color:0x2a2008 }));
     slit.position.set(0, 0.95, 0.29); g.add(slit);
     g.rotation.y = spot.rotY;
+    addPropBox(x, z, spot.rotY, 1.1, 0.55, 0, 1.9);   // 櫃體本體尺寸
     addItem('cabinet', x, z, g, '補給櫃');
   }
   // 假出口門 ×4
@@ -708,6 +721,7 @@ function buildWorld(seed) {
     const sign = textSprite('出口', 'rgba(255,233,168,0.9)', 1.4);
     sign.position.set(0, 3.3, 0.15); g.add(sign);
     g.rotation.y = spot.rotY;
+    addPropBox(x, z, spot.rotY, 1.35, 0.20, 0, 2.85);   // 門扇本體（略加厚貼齊牆面）
     addItem('fakedoor', x, z, g, '奇怪的門');
   }
   // 異常窗戶 ×4
@@ -727,6 +741,7 @@ function buildWorld(seed) {
     const light = new THREE.PointLight(0xd8ecff, 12, 11, 1.8);
     light.position.set(0, 2.1, 0.8); g.add(light);
     g.rotation.y = spot.rotY;
+    addPropBox(x, z, spot.rotY, 1.7, 0.10, 1.05, 3.15);   // 窗面＋窗框，貼牆薄盒
     addItem('window', x, z, g, '異常窗戶');
   }
   // 牆上塗鴉 ×9（地標提示）
@@ -738,6 +753,7 @@ function buildWorld(seed) {
       'rgba(70,45,12,0.88)', 3.0);
     txt.position.y = 2.0; txt.rotation.z = (rng() - 0.5) * 0.12; g.add(txt);
     g.rotation.y = spot.rotY;
+    addPropBox(x, z, spot.rotY, 3.0, 0.06, 1.6, 2.4);   // 貼牆薄片，薄碰撞防穿牆看
     addItem('graffiti', x, z, g, '塗鴉');
   }
   // 閃爍異常燈光區 ×5（靠近理智下降）
@@ -1587,7 +1603,10 @@ function updateProjectiles(dt) {
     p.mesh.position.add(p.vel.clone().multiplyScalar(dt));
     const pos = p.mesh.position;
     const hitWall = wallBoxes.some(b =>
-      pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ);
+        pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ) ||
+      propBoxes.some(b =>
+        pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ &&
+        pos.y > b.minY && pos.y < b.maxY);
     let hit = false;
     if (players) {
       for (const pl of players) {
