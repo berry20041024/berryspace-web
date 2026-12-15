@@ -194,3 +194,10 @@ html,body { width:100%; height:100%; overflow:hidden; background:#1a1503;
   #room-code-display { font-size:34px; }
   #hud-objective { display:none; }
 }
+
+.name-row { display:flex; gap:10px; align-items:center; justify-content:center; margin:16px auto 4px; }
+.name-row label { font-size:15px; color:#e8d98a; }
+.name-row input { width:180px; padding:10px 12px; font-size:17px; text-align:center; color:#fff3c4;
+  background:rgba(30,23,2,.7); border:1px solid rgba(201,169,60,.55); border-radius:8px; outline:none; }
+.name-row input:focus { border-color:#f7dc6f; }
+#hud-name { font-size:15px; font-weight:700; color:#fff3c4; text-shadow:0 1px 4px rgba(0,0,0,.8); margin-bottom:5px; }

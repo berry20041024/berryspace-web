@@ -66,6 +66,22 @@ loadout.almond = clamp(loadout.almond | 0, 0, 3);
 const saveSettings = () => localStorage.setItem('backrooms-fps-settings', JSON.stringify(settings));
 saveSettings();   // 立即寫回遷移/正規化後的設定
 const saveLoadout  = () => localStorage.setItem('backrooms-fps-loadout', JSON.stringify(loadout));
+/* 玩家名字：預設「玩家」，存 localStorage；限 12 字、過濾 HTML 特殊字元 */
+function sanitizeName(raw) {
+  const clean = Array.from(String(raw || '').replace(/[<>&"'`\\\u0000-\u001f\u007f]/g, '').trim())
+    .slice(0, 12).join('').trim();
+  return clean || '玩家';
+}
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, ch =>
+    ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+}
+let playerName = sanitizeName(localStorage.getItem('backrooms-fps-name'));
+function savePlayerName() { localStorage.setItem('backrooms-fps-name', playerName); }
+function displayName(pl) {
+  const n = sanitizeName(pl && pl.name);
+  return n === '玩家' && pl && pl.slot ? '玩家' + pl.slot : n;
+}
 
 /* ---------------- 音效（WebAudio 程序生成） ---------------- */
 const AudioSys = {
@@ -212,7 +228,7 @@ flashlight.target.position.set(0, 0, -6);
 camera.add(flashlight.target);
 
 /* ---------------- 迷宮生成 ---------------- */
-let mazeGroup = null, wallBoxes = [], lightPanels = [], flickerPanels = [];
+let mazeGroup = null, wallBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [];
 function generateMaze(seed) {
   rng = mulberry32(seed || 12345);
   if (mazeGroup) { scene.remove(mazeGroup); }
@@ -262,6 +278,7 @@ function generateMaze(seed) {
     if (y === GRID - 1 && walls[y][x].s) segs.push([cx, cz + CELL / 2, 0]);
     if (x === GRID - 1 && walls[y][x].e) segs.push([cx + CELL / 2, cz, 1]);
   }
+  wallSegs = segs.map(([x, z, rot]) => ({ x, z, rot }));   // 供物件貼牆放置（種子決定，多人同圖）
   const wallGeo = new THREE.BoxGeometry(CELL + 0.3, WALL_H, 0.3);
   const inst = new THREE.InstancedMesh(wallGeo, wallMat, segs.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(),
@@ -567,18 +584,47 @@ function addItem(kind, x, z, mesh, label) {
 }
 function buildWorld(seed) {
   rng = mulberry32(seed ^ 0x9e3779b9);
-  const usedCells = new Set(['1,1']);
-  const place = minDist => {
-    for (let i = 0; i < 200; i++) {
-      const [cx, cy] = farCell(minDist);
-      const key = cx + ',' + cy;
-      if (!usedCells.has(key)) { usedCells.add(key); return cellCenter(cx, cy); }
+  const [spawnX, spawnZ] = cellCenter(1, 1);
+  const half = GRID * CELL / 2;
+  const usedSegs = new Set();
+  // 從實際存在的牆段挑一段貼牆放置：回傳 {x,z,rotY}，物件正面（local +z）面向房間
+  // depth = 物件深度，gap = 與牆面的間隙；牆厚 0.3，中心距牆段中心 0.15+depth/2+gap
+  const placeOnWall = (minDist, depth, gap, preferBoundary) => {
+    let cands = wallSegs.map((seg, i) => ({ seg, i }))
+      .filter(({ seg, i }) => !usedSegs.has(i) &&
+        Math.hypot(seg.x - spawnX, seg.z - spawnZ) / CELL >= minDist);
+    if (preferBoundary) {
+      const b = cands.filter(({ seg }) =>
+        Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01);
+      if (b.length) cands = b;
     }
-    return cellCenter(GRID - 2, GRID - 2);
+    if (!cands.length) cands = wallSegs.map((seg, i) => ({ seg, i })).filter(({ i }) => !usedSegs.has(i));
+    const { seg, i } = cands[(rng() * cands.length) | 0];
+    usedSegs.add(i);
+    // 法線方向：邊界牆朝內，內牆隨機一側（兩側都是房間/走道）
+    let side;
+    if (seg.rot === 0 && Math.abs(Math.abs(seg.z) - half) < 0.01) side = seg.z < 0 ? 1 : -1;
+    else if (seg.rot === 1 && Math.abs(Math.abs(seg.x) - half) < 0.01) side = seg.x < 0 ? 1 : -1;
+    else side = rng() < 0.5 ? 1 : -1;
+    const nx = seg.rot === 1 ? side : 0, nz = seg.rot === 0 ? side : 0;
+    const tx = seg.rot === 0 ? 1 : 0, tz = seg.rot === 1 ? 1 : 0;
+    const along = (rng() * 2 - 1) * 1.05;               // 沿牆偏移，仍在牆段範圍內
+    const dist = 0.15 + depth / 2 + (gap || 0.02);
+    return {
+      x: seg.x + tx * along + nx * dist,
+      z: seg.z + tz * along + nz * dist,
+      rotY: Math.atan2(nx, nz)
+    };
+  };
+  // 地面/拾取物件：靠牆放置（距牆面 offset 公尺），不擋路中央
+  const placeNearWall = (minDist, offset) => {
+    const p = placeOnWall(minDist, 0, offset);
+    return p;
   };
   // 出口門（離出生點夠遠）
   {
-    const [x, z] = place(GRID * 0.85);
+    const spot = placeOnWall(13, 0.24, 0.01, true);
+    const x = spot.x, z = spot.z;
     G.exitPos = { x, z };
     const g = new THREE.Group();
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.7, 3.1, 0.24),
@@ -596,12 +642,12 @@ function buildWorld(seed) {
     sign.position.set(0, 3.45, 0.2); g.add(sign);
     const light = new THREE.PointLight(0xffe9a8, 16, 13, 1.8);
     light.position.set(0, 2.6, 1.2); g.add(light);
-    g.rotation.y = rng() * Math.PI * 2;
+    g.rotation.y = spot.rotY;
     addItem('exit', x, z, g, '出口門');
   }
   // 記憶碎片 ×12（需要 5）
   for (let i = 0; i < 12; i++) {
-    const [x, z] = place(4);
+    const { x, z } = placeNearWall(4, 0.75);
     const g = new THREE.Group();
     const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.24),
       new THREE.MeshStandardMaterial({ color:0xbfe0ff, emissive:0x6ab0ff,
@@ -615,29 +661,32 @@ function buildWorld(seed) {
   }
   // 杏仁水 ×9、彈藥箱 ×9
   for (let i = 0; i < 9; i++) {
-    const [x, z] = place(3);
+    const { x, z } = placeNearWall(3, 0.45);
     const g = new THREE.Group();
     const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
       new THREE.MeshStandardMaterial({ color:0xf5ead0, roughness:0.3,
         emissive:0x8a6d2a, emissiveIntensity:0.55 }));
-    bottle.position.y = 0.55; g.add(bottle);
+    bottle.position.y = 0.21; g.add(bottle);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 10),
       new THREE.MeshStandardMaterial({ color:0xc9a93c, roughness:0.4 }));
-    cap.position.y = 0.8; g.add(cap);
+    cap.position.y = 0.47; g.add(cap);
     addItem('almond', x, z, g, '杏仁水');
   }
   for (let i = 0; i < 9; i++) {
-    const [x, z] = place(3);
+    const spot = placeNearWall(3, 0.45);
+    const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
       new THREE.MeshStandardMaterial({ color:0x556b2f, roughness:0.7,
         emissive:0x2a3d12, emissiveIntensity:0.6 }));
-    box.position.y = 0.35; g.add(box);
+    box.position.y = 0.15; g.add(box);
+    g.rotation.y = spot.rotY;
     addItem('ammo', x, z, g, '彈藥箱');
   }
   // 補給櫃 ×6（E 互動開出隨機補給）
   for (let i = 0; i < 6; i++) {
-    const [x, z] = place(5);
+    const spot = placeOnWall(5, 0.55, 0.02);
+    const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.55),
       new THREE.MeshStandardMaterial({ color:0x7a6a3a, roughness:0.65, metalness:0.3 }));
@@ -645,24 +694,26 @@ function buildWorld(seed) {
     const slit = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.7, 0.04),
       new THREE.MeshBasicMaterial({ color:0x2a2008 }));
     slit.position.set(0, 0.95, 0.29); g.add(slit);
-    g.rotation.y = rng() * Math.PI * 2;
+    g.rotation.y = spot.rotY;
     addItem('cabinet', x, z, g, '補給櫃');
   }
   // 假出口門 ×4
   for (let i = 0; i < 4; i++) {
-    const [x, z] = place(6);
+    const spot = placeOnWall(6, 0.16, 0.01);
+    const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const door = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.85, 0.16),
       new THREE.MeshStandardMaterial({ color:0x5a3d12, roughness:0.6 }));
     door.position.y = 1.43; g.add(door);
     const sign = textSprite('出口', 'rgba(255,233,168,0.9)', 1.4);
     sign.position.set(0, 3.3, 0.15); g.add(sign);
-    g.rotation.y = rng() * Math.PI * 2;
+    g.rotation.y = spot.rotY;
     addItem('fakedoor', x, z, g, '奇怪的門');
   }
   // 異常窗戶 ×4
   for (let i = 0; i < 4; i++) {
-    const [x, z] = place(6);
+    const spot = placeOnWall(6, 0.05, 0.02);
+    const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.1),
       new THREE.MeshBasicMaterial({ color:0xeaf4ff, side:THREE.DoubleSide }));
@@ -675,26 +726,34 @@ function buildWorld(seed) {
     barH.position.y = 2.1; g.add(barH);
     const light = new THREE.PointLight(0xd8ecff, 12, 11, 1.8);
     light.position.set(0, 2.1, 0.8); g.add(light);
-    g.rotation.y = rng() * Math.PI * 2;
+    g.rotation.y = spot.rotY;
     addItem('window', x, z, g, '異常窗戶');
   }
   // 牆上塗鴉 ×9（地標提示）
   for (let i = 0; i < 9; i++) {
-    const [x, z] = place(3);
+    const spot = placeOnWall(3, 0, 0.02);
+    const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const txt = textSprite(GRAFFITI[(rng() * GRAFFITI.length) | 0],
       'rgba(70,45,12,0.88)', 3.0);
     txt.position.y = 2.0; txt.rotation.z = (rng() - 0.5) * 0.12; g.add(txt);
-    g.rotation.y = rng() * Math.PI * 2;
+    g.rotation.y = spot.rotY;
     addItem('graffiti', x, z, g, '塗鴉');
   }
   // 閃爍異常燈光區 ×5（靠近理智下降）
+  const usedPanels = new Set();
   for (let i = 0; i < 5; i++) {
-    const [x, z] = place(6);
+    const cands = lightPanels.map((lp, idx) => ({ lp, idx }))
+      .filter(({ lp, idx }) => !usedPanels.has(idx) &&
+        Math.hypot(lp.x - spawnX, lp.z - spawnZ) / CELL >= 6);
+    const pick = cands.length ? cands[(rng() * cands.length) | 0]
+      : { lp: lightPanels[(rng() * lightPanels.length) | 0], idx: -1 };
+    usedPanels.add(pick.idx);
+    const x = pick.lp.x, z = pick.lp.z;
     const g = new THREE.Group();
     const panel = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.07, 0.7),
       new THREE.MeshBasicMaterial({ color:0xffd0d0 }));
-    panel.position.y = WALL_H - 0.12; g.add(panel);
+    panel.position.y = WALL_H - 0.16; g.add(panel);   // 貼在既有燈具正下方，不浮空
     const light = new THREE.PointLight(0xffb0b0, 14, 14, 1.8);
     light.position.y = WALL_H - 0.6; g.add(light);
     const it = addItem('anomaly', x, z, g, '異常燈光');
@@ -742,11 +801,11 @@ function dropPickup(x, z) {
   } else if (kind === 'almond') {
     const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
       new THREE.MeshStandardMaterial({ color:0xf5ead0, emissive:0x8a6d2a, emissiveIntensity:0.55 }));
-    bottle.position.y = 0.55; g.add(bottle);
+    bottle.position.y = 0.21; g.add(bottle);
   } else {
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
       new THREE.MeshStandardMaterial({ color:0x556b2f, emissive:0x2a3d12, emissiveIntensity:0.6 }));
-    box.position.y = 0.35; g.add(box);
+    box.position.y = 0.15; g.add(box);
   }
   const it = addItem(kind, x, z, g, kind === 'shard' ? '記憶碎片' : kind === 'almond' ? '杏仁水' : '彈藥箱');
   it.dynamic = true;
@@ -797,7 +856,7 @@ function endGame(won, desc, gradeOverride) {
   $('sanity-overlay').style.opacity = 0;
   $('end-title').textContent = won ? '你切出去了' : '你被留在 Level 0';
   $('end-title').style.color = won ? '#f7dc6f' : '';
-  $('end-desc').textContent = desc || '';
+  $('end-desc').textContent = playerName + '，' + (desc || '');
   $('death-time').textContent = fmtTime(G.elapsed);
   $('death-shards').textContent = G.shards;
   $('death-kills').textContent = G.kills;
@@ -955,6 +1014,7 @@ function drinkAlmond() {
 
 /* ---------------- HUD ---------------- */
 function updateHUD() {
+  $('hud-name').textContent = playerName;
   $('hud-shards').textContent = G.shards + ' / ' + G.shardsNeed;
   $('hud-objective').textContent = G.shards >= G.shardsNeed
     ? '碎片足夠了——找到出口門！' : '探索 Level 0，尋找碎片與出口';
@@ -980,7 +1040,7 @@ function renderTeammates() {
   const box = $('hud-teammates');
   if (!MP.active) { box.innerHTML = ''; return; }
   box.innerHTML = MP.players.filter(pl => pl.slot !== MP.mySlot).map(pl =>
-    '<div class="teammate-chip' + (pl.downed ? ' downed' : '') + '">玩家' + pl.slot +
+    '<div class="teammate-chip' + (pl.downed ? ' downed' : '') + '">' + escapeHtml(displayName(pl)) +
     (pl.downed ? ' · 倒地！' : ' · 血量 ' + Math.ceil(Math.max(0, pl.hp || 0))) + '</div>').join('');
 }
 function showMemory() {
@@ -1350,7 +1410,6 @@ function updateItems(dt) {
       it.mesh.position.y = Math.sin(it.t * 2.4) * 0.12;
     } else if (it.kind === 'almond' || it.kind === 'ammo') {
       it.mesh.rotation.y += dt * 1.6;
-      it.mesh.position.y = Math.sin(it.t * 3) * 0.06;
     } else if (it.kind === 'anomaly') {
       const n = Math.sin(G.time * 23 + it.id * 7) * Math.sin(G.time * 5.1 + it.id);
       const on = n > -0.2;
@@ -1375,7 +1434,7 @@ function nearestInteractable() {
       if (pl.slot === MP.mySlot || !pl.downed || pl.x === undefined) continue;
       const d = Math.hypot(pl.x - playerPos.x, pl.z - playerPos.z);
       if (d < 2.6 && d <= bestD + 0.5)
-        return { kind:'revive', slot:pl.slot, label:'扶起玩家' + pl.slot };
+        return { kind:'revive', slot:pl.slot, label:'扶起 ' + displayName(pl) };
     }
   }
   return best;
@@ -1515,7 +1574,7 @@ function hostRevive(slot) {
     const pl = MP.players.find(p => p.slot === slot);
     if (pl) { pl.downed = false; pl.hp = 50; }
     mpSendToSlot(slot, { t:'revived' });
-    showMessage('你扶起了玩家' + slot);
+    showMessage('你扶起了隊友');
   }
   if (MP.active && MP.isHost) mpBroadcast({ t:'revivedSlot', slot });
   AudioSys.pickup();
@@ -1831,7 +1890,7 @@ function mpCreateRoom() {
   mpCleanup();
   MP.code = makeRoomCode();
   MP.isHost = true; MP.mySlot = 1;
-  MP.players = [{ slot:1, hp:100, sanity:100, downed:false }];
+  MP.players = [{ slot:1, name:playerName, hp:100, sanity:100, downed:false }];
   $('lobby-status').textContent = '建立房間中…';
   $('room-code-display').textContent = MP.code;
   $('btn-lobby-start').classList.add('hidden');
@@ -1850,7 +1909,7 @@ function mpCreateRoom() {
       return;
     }
     const slot = MP.players.length + 1;
-    const pl = { slot, conn, hp:100, sanity:100, downed:false };
+    const pl = { slot, conn, name:'玩家', hp:100, sanity:100, downed:false };
     MP.players.push(pl);
     conn.on('open', () => {
       conn.send({ t:'welcome', slot, code:MP.code });
@@ -1885,7 +1944,8 @@ function mpJoinRoom(rawCode) {
   MP.peer.on('open', () => {
     const conn = MP.peer.connect(PEER_PREFIX + code, { reliable:true });
     MP.hostConn = conn;
-    conn.on('open', () => { settled = true; MP.active = true; });
+    conn.on('open', () => { settled = true; MP.active = true;
+      try { conn.send({ t:'hello', name:playerName }); } catch (e) {} });
     conn.on('data', data => mpGuestOnData(data));
     conn.on('close', () => {
       if (MP.started) { endGame(false, '房主離開了房間，探索結束。'); mpCleanup(); }
@@ -1900,7 +1960,7 @@ function mpJoinRoom(rawCode) {
 }
 function renderLobby() {
   $('lobby-players').innerHTML = MP.players.map(pl =>
-    '<div class="lobby-player">玩家' + pl.slot +
+    '<div class="lobby-player">' + escapeHtml(displayName(pl)) +
     (pl.slot === 1 ? '（房主）' : '') +
     (pl.slot === MP.mySlot ? ' · 你' : '') + '</div>').join('');
   if (MP.isHost)
@@ -1909,7 +1969,7 @@ function renderLobby() {
       : '等待朋友加入（也可以直接開始）。';
 }
 function mpBroadcastLobby() {
-  const list = MP.players.map(pl => ({ slot:pl.slot }));
+  const list = MP.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name) }));
   mpBroadcast({ t:'lobby', players:list });
 }
 function mpBroadcast(data) {
@@ -1929,7 +1989,7 @@ function mpHostStart() {
   if (!MP.isHost) return;
   MP.started = true;
   const seed = (Math.random() * 1e9) | 0;
-  mpBroadcast({ t:'start', seed, players:MP.players.map(pl => ({ slot:pl.slot })) });
+  mpBroadcast({ t:'start', seed, players:MP.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name) })) });
   startGame(seed);
   // 隊友出生在附近
   MP.players.forEach(pl => { pl.hp = 100; pl.sanity = 100; pl.downed = false; });
@@ -1940,7 +2000,7 @@ function mpHostPlayerLeft(pl) {
   MP.players.splice(idx, 1);
   removeRemotePlayer(pl.slot);
   if (MP.started) {
-    showMessage('玩家' + pl.slot + ' 離開了房間');
+    showMessage(displayName(pl) + ' 離開了房間');
     mpBroadcast({ t:'playerLeft', slot:pl.slot });
   } else {
     mpBroadcastLobby();
@@ -1949,6 +2009,10 @@ function mpHostPlayerLeft(pl) {
 }
 function mpHostOnData(pl, data) {
   if (!data || !data.t) return;
+  if (data.t === 'hello') {
+    pl.name = sanitizeName(data.name);
+    mpBroadcastLobby(); renderLobby();
+  } else
   if (data.t === 'state') {
     pl.x = data.x; pl.z = data.z; pl.yaw = data.yaw;
     pl.hp = data.hp; pl.sanity = data.sanity; pl.downed = data.downed;
@@ -1984,12 +2048,12 @@ function mpGuestOnData(data) {
   } else if (data.t === 'full') {
     mpCleanup(); mpError('房間已滿（最多 4 人）或遊戲已經開始。');
   } else if (data.t === 'lobby') {
-    MP.players = data.players.map(pl => ({ slot:pl.slot, hp:100, sanity:100, downed:false }));
+    MP.players = data.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name), hp:100, sanity:100, downed:false }));
     renderLobby();
     $('lobby-status').textContent = '已加入房間，你是玩家' + MP.mySlot + '，等待房主開始…';
   } else if (data.t === 'start') {
     MP.started = true;
-    MP.players = data.players.map(pl => ({ slot:pl.slot, hp:100, sanity:100, downed:false }));
+    MP.players = data.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name), hp:100, sanity:100, downed:false }));
     startGame(data.seed);
     // 出生點錯開，避免重疊
     playerPos.x += (MP.mySlot - 1) * 1.6;
@@ -1999,7 +2063,7 @@ function mpGuestOnData(data) {
     for (const sp of data.players) {
       let pl = MP.players.find(p => p.slot === sp.slot);
       if (!pl) { pl = { slot:sp.slot }; MP.players.push(pl); }
-      Object.assign(pl, sp);
+      Object.assign(pl, sp); pl.name = sanitizeName(sp.name);
       if (sp.slot !== MP.mySlot) ensureRemotePlayer(sp.slot);
     }
     // 敵人同步
@@ -2054,11 +2118,11 @@ function mpGuestOnData(data) {
     } else if (data.kind === 'almond') {
       const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
         new THREE.MeshStandardMaterial({ color:0xf5ead0, emissive:0x8a6d2a, emissiveIntensity:0.55 }));
-      bottle.position.y = 0.55; g.add(bottle);
+      bottle.position.y = 0.21; g.add(bottle);
     } else {
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
         new THREE.MeshStandardMaterial({ color:0x556b2f, emissive:0x2a3d12, emissiveIntensity:0.6 }));
-      box.position.y = 0.35; g.add(box);
+      box.position.y = 0.15; g.add(box);
     }
     const it = addItem(data.kind, data.x, data.z, g,
       data.kind === 'shard' ? '記憶碎片' : data.kind === 'almond' ? '杏仁水' : '彈藥箱');
@@ -2094,7 +2158,8 @@ function mpGuestOnData(data) {
   } else if (data.t === 'playerLeft') {
     MP.players = MP.players.filter(p => p.slot !== data.slot);
     removeRemotePlayer(data.slot);
-    showMessage('玩家' + data.slot + ' 離開了房間');
+    const leftPl = MP.players.find(p => p.slot === data.slot);
+    showMessage((leftPl ? displayName(leftPl) : '隊友') + ' 離開了房間');
     renderTeammates();
   } else if (data.t === 'win') {
     G.shards = data.shards; G.kills = data.kills;
@@ -2118,7 +2183,7 @@ function mpSendSnapshot() {
   mpSendState();
   mpBroadcast({
     t:'snapshot', shards:G.shards, kills:G.kills,
-    players:MP.players.map(pl => ({ slot:pl.slot, x:pl.x, z:pl.z, yaw:pl.yaw,
+    players:MP.players.map(pl => ({ slot:pl.slot, name:sanitizeName(pl.name), x:pl.x, z:pl.z, yaw:pl.yaw,
       hp:pl.hp, sanity:pl.sanity, downed:pl.downed })),
     enemies:G.enemies.filter(e => !e.dead).map(e => ({
       id:e.id, type:e.type, x:e.mesh.group.position.x, z:e.mesh.group.position.z,
@@ -2140,8 +2205,10 @@ function ensureRemotePlayer(slot) {
   const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.62),
     new THREE.MeshStandardMaterial({ color:0x2b2b30, roughness:0.5, metalness:0.5 }));
   gun.position.set(0.28, 1.35, 0.35); g.add(gun);
-  const label = textSprite('玩家' + slot, '#ffffff', 1.15);
+  const pl0 = MP.players.find(p => p.slot === slot);
+  const label = textSprite(displayName(pl0 || { slot }), '#ffffff', 1.15);
   label.position.y = 2.35; g.add(label);
+  g.userData.label = label; g.userData.labelName = displayName(pl0 || { slot });
   scene.add(g);
   remoteMeshes[slot] = g;
 }
@@ -2163,8 +2230,15 @@ function updateRemotePlayers(dt) {
     g.position.y = pl.downed ? -0.85 : 0;
     g.rotation.y = (pl.yaw || 0) + Math.PI;
     g.rotation.x = pl.downed ? -Math.PI / 2.4 : 0;
+    // 名字晚到/變更時重建標籤
+    if (g.userData.labelName !== displayName(pl)) {
+      if (g.userData.label) g.remove(g.userData.label);
+      const nl = textSprite(displayName(pl), '#ffffff', 1.15);
+      nl.position.y = 2.35; g.add(nl);
+      g.userData.label = nl; g.userData.labelName = displayName(pl);
+    }
     // 標籤永遠面向自己
-    const label = g.children[g.children.length - 1];
+    const label = g.userData.label;
     if (label) label.lookAt(camera.position.x - g.position.x, 2.35,
       camera.position.z - g.position.z);
   }
@@ -2178,6 +2252,21 @@ applyQuality();
 bindSettings();
 renderSettings();
 renderMenuLoadout();
+{
+  const nameInput = $('input-player-name');
+  nameInput.value = playerName === '玩家' ? '' : playerName;
+  const applyName = () => {
+    playerName = sanitizeName(nameInput.value);
+    savePlayerName();
+    $('hud-name').textContent = playerName;
+  };
+  nameInput.addEventListener('input', applyName);
+  nameInput.addEventListener('change', () => {
+    applyName();
+    nameInput.value = playerName === '玩家' ? '' : playerName;
+  });
+  nameInput.addEventListener('keydown', e => e.stopPropagation());
+}
 showScreen('screen-menu');
 animate();
 })();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>後室 Level 0 — 黃色房間探索</title>
 <meta name="description" content="3D 第一人稱探索：在後室 Level 0 的黃色房間迷宮中收集記憶碎片、躲避實體，找到出口。">
-<link rel="stylesheet" href="style.css?v=20261216e">
+<link rel="stylesheet" href="style.css?v=20261216f">
 </head>
 <body>
 <canvas id="game-canvas"></canvas>
@@ -26,6 +26,10 @@
     <p class="menu-sub">如果你不小心從現實中「切出」……</p>
     <h1 class="game-title">後室<br><span>LEVEL 0</span></h1>
     <p class="menu-desc">無盡的黃色房間、潮濕的地毯、嗡嗡作響的日光燈。<br>收集記憶碎片，找到出口——別讓理智先耗盡。</p>
+    <div class="name-row">
+      <label for="input-player-name">你的名字</label>
+      <input id="input-player-name" maxlength="12" placeholder="玩家" autocomplete="off">
+    </div>
     <nav class="menu-buttons">
       <button id="btn-start" class="menu-btn primary">開始遊戲</button>
       <button id="btn-equip" class="menu-btn">更換裝備</button>
@@ -141,6 +145,7 @@
   <div id="memory-toast" class="hidden"></div>
   <div id="interact-prompt" class="hidden"></div>
   <div id="hud-bottom-left">
+    <div id="hud-name">玩家</div>
     <div id="hp-bar-wrap"><div id="hp-bar"></div><span id="hp-text">100</span></div>
     <div id="sanity-bar-wrap"><div id="sanity-bar"></div><span id="sanity-text">理智 100</span></div>
     <div id="hud-almond">杏仁水 ×<b id="hud-almond-count">0</b>（Q）</div>
@@ -198,7 +203,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="textures.js?v=20261216e"></script>
-<script src="script.js?v=20261216e"></script>
+<script src="script.js?v=20261216f"></script>
 </body>
 </html>
