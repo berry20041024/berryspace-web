@@ -850,7 +850,7 @@ const G = {
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
   warnCd:0, msgTimer:0, time:0, downed:false,
   exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0,
-  seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, portalCd:0, guideT:0
+  seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, mapView:24, portalCd:0, guideT:0
 };
 function levelCfg() { return LEVELS[G.levelId] || LEVELS['0']; }
 function levelNeed() { return levelCfg().need + G.cycle; }
@@ -1012,7 +1012,7 @@ function drawMap() {
   if (!cv || !mazeWalls) return;
   const ctx = cv.getContext('2d');
   const W = cv.width;
-  const VIEW = 32;                       // 以玩家為中心顯示約 32×32 格
+  const VIEW = G.mapView || 24;          // 以玩家為中心：24×24 近看（點地圖切換 44 遠看）
   const cell = W / VIEW;
   const [pcx, pcy] = cellOf(playerPos.x, playerPos.z);
   const ox = pcx - VIEW / 2, oy = pcy - VIEW / 2;   // 視窗左上角（格）
@@ -1022,9 +1022,10 @@ function drawMap() {
   for (const key of explored) {
     const [cx, cy] = key.split(',').map(Number);
     if (cx < ox - 1 || cy < oy - 1 || cx > ox + VIEW || cy > oy + VIEW) continue;
-    ctx.fillStyle = cfg.hasEntities ? '#5a4a1c' : '#3a444a';
-    ctx.fillRect(X(cx), Y(cy), cell, cell);
-    ctx.strokeStyle = '#f0dfa8'; ctx.lineWidth = Math.max(2, cell * 0.16);
+    ctx.fillStyle = cfg.hasEntities ? '#8a6d2a' : '#54626b';
+    ctx.fillRect(X(cx), Y(cy), cell + 0.5, cell + 0.5);   // 畫滿一格，路線形狀可辨
+    ctx.strokeStyle = '#ffeeb8'; ctx.lineWidth = Math.max(3, cell * 0.2);
+    ctx.lineCap = 'square';
     ctx.beginPath();
     const w = mazeWalls[cy][cx], x0 = X(cx), y0 = Y(cy);
     if (w.n) { ctx.moveTo(x0, y0); ctx.lineTo(x0 + cell, y0); }
@@ -1038,7 +1039,7 @@ function drawMap() {
     const [cx, cy] = key.split(',').map(Number);
     if (cx < ox - 1 || cy < oy - 1 || cx > ox + VIEW || cy > oy + VIEW) continue;
     ctx.fillStyle = '#17130c'; ctx.fillRect(X(cx), Y(cy), cell, cell);
-    ctx.strokeStyle = '#a08a54'; ctx.lineWidth = Math.max(2, cell * 0.13);
+    ctx.strokeStyle = '#c9b078'; ctx.lineWidth = Math.max(3, cell * 0.16);
     ctx.beginPath();
     ctx.moveTo(X(cx) + 3, Y(cy) + 3); ctx.lineTo(X(cx + 1) - 3, Y(cy + 1) - 3);
     ctx.moveTo(X(cx + 1) - 3, Y(cy) + 3); ctx.lineTo(X(cx) + 3, Y(cy + 1) - 3);
@@ -1049,7 +1050,7 @@ function drawMap() {
     if (!explored.has(cx + ',' + cy)) return;
     if (cx < ox || cy < oy || cx > ox + VIEW || cy > oy + VIEW) return;
     ctx.fillStyle = color;
-    ctx.font = 'bold ' + Math.round(cell * 0.95) + 'px sans-serif';
+    ctx.font = 'bold ' + Math.round(cell * 1.05) + 'px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(ch, X(cx + 0.5), Y(cy + 0.5));
   };
@@ -1064,15 +1065,22 @@ function drawMap() {
   const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
   ctx.save();
   ctx.translate(px, py);
+  ctx.beginPath();                       // 光暈圈，手機上也一眼找到自己
+  ctx.arc(0, 0, cell * 0.95, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,243,196,.9)'; ctx.lineWidth = Math.max(2, cell * 0.08);
+  ctx.stroke();
   ctx.rotate(Math.atan2(fz, fx) + Math.PI / 2);
   ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#7a5c10'; ctx.lineWidth = 2;
+  ctx.strokeStyle = '#5c4308'; ctx.lineWidth = Math.max(2.5, cell * 0.1);
   ctx.beginPath();
-  ctx.moveTo(0, -cell * 0.85); ctx.lineTo(cell * 0.5, cell * 0.55);
-  ctx.lineTo(0, cell * 0.25); ctx.lineTo(-cell * 0.5, cell * 0.55);
+  ctx.moveTo(0, -cell * 1.05); ctx.lineTo(cell * 0.62, cell * 0.68);
+  ctx.lineTo(0, cell * 0.3); ctx.lineTo(-cell * 0.62, cell * 0.68);
   ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.restore();
   $('map-title').textContent = cfg.name + ' · ' + cfg.sub + '（只顯示你走過的地方）';
+  $('map-hint').textContent = 'M / Esc 關閉 · 點地圖切換近看(24格)/遠看(44格) · 目前' +
+    (VIEW <= 24 ? '近看' : '遠看');
 }
 function showBanner(text) {
   const b = $('level-banner');
@@ -2661,6 +2669,12 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   hold('btn-touch-interact', () => tryInteract());
   hold('btn-touch-map', () => toggleMap());
 })();
+
+/* 點地圖切換近看/遠看 */
+$('map-canvas').addEventListener('click', () => {
+  G.mapView = (G.mapView || 24) <= 24 ? 44 : 24;
+  if (G.mapOpen) drawMap();
+});
 
 /* ---------------- 按鈕 ---------------- */
 $('btn-start').onclick = () => {
