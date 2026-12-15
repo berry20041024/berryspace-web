@@ -3,15 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>後室 Level 0 — 黃色房間生存戰</title>
-<meta name="description" content="3D 第一人稱射擊：在後室 Level 0 的黃色房間迷宮中，對抗一波波實體，靠杏仁水活下去。">
-<link rel="stylesheet" href="style.css?v=20261216c">
+<title>後室 Level 0 — 黃色房間探索</title>
+<meta name="description" content="3D 第一人稱探索：在後室 Level 0 的黃色房間迷宮中收集記憶碎片、躲避實體，找到出口。">
+<link rel="stylesheet" href="style.css?v=20261216e">
 </head>
 <body>
 <canvas id="game-canvas"></canvas>
 <div id="vignette"></div>
 <div id="damage-flash"></div>
 <div id="flicker-overlay"></div>
+<div id="sanity-overlay"></div>
 
 <!-- 載入失敗提示 -->
 <div id="load-error" class="hidden">
@@ -24,15 +25,62 @@
   <div class="menu-box">
     <p class="menu-sub">如果你不小心從現實中「切出」……</p>
     <h1 class="game-title">後室<br><span>LEVEL 0</span></h1>
-    <p class="menu-desc">無盡的黃色房間、潮濕的地毯、嗡嗡作響的日光燈。<br>實體正在靠近——活下去。</p>
+    <p class="menu-desc">無盡的黃色房間、潮濕的地毯、嗡嗡作響的日光燈。<br>收集記憶碎片，找到出口——別讓理智先耗盡。</p>
     <nav class="menu-buttons">
       <button id="btn-start" class="menu-btn primary">開始遊戲</button>
       <button id="btn-equip" class="menu-btn">更換裝備</button>
       <button id="btn-settings" class="menu-btn">設定</button>
     </nav>
     <p class="menu-loadout" id="menu-loadout"></p>
-    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
+    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · E 互動 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
     <p class="menu-controls">材質：ambientCG（CC0）· 引擎：Three.js（MIT）· 詳見 CREDITS.md</p>
+  </div>
+</section>
+
+<!-- 模式選擇 -->
+<section id="screen-mode" class="screen hidden">
+  <div class="menu-box wide">
+    <h2 class="pause-title">選擇模式</h2>
+    <p class="menu-desc">在 Level 0 自由探索，收集至少 5 枚記憶碎片，再找到出口門離開。</p>
+    <div class="mode-row">
+      <button id="btn-single" class="mode-card"><span class="mode-name">單人遊玩</span><span class="mode-desc">獨自走進黃色房間。安靜、迷失、自己想辦法出去。</span></button>
+      <button id="btn-multi" class="mode-card"><span class="mode-name">多人遊玩</span><span class="mode-desc">2–4 人合作探索。創房間分享代碼，或輸入代碼加入朋友。</span></button>
+    </div>
+    <p class="panel-note" id="multi-unavailable" ></p>
+    <button class="menu-btn back-btn" data-back>返回主畫面</button>
+  </div>
+</section>
+
+<!-- 多人選單 -->
+<section id="screen-multi" class="screen hidden">
+  <div class="menu-box">
+    <h2 class="pause-title">多人遊玩</h2>
+    <p class="menu-desc">點對點連線，不需註冊帳號。房主離開，房間就會結束。</p>
+    <nav class="menu-buttons">
+      <button id="btn-create-room" class="menu-btn primary">創房間</button>
+    </nav>
+    <div class="join-row">
+      <input id="input-room-code" maxlength="6" placeholder="輸入房間代碼" autocomplete="off" autocapitalize="characters">
+      <button id="btn-join-room" class="menu-btn">加入</button>
+    </div>
+    <p class="panel-note" id="multi-error"></p>
+    <button class="menu-btn back-btn" id="btn-multi-back">返回模式選擇</button>
+  </div>
+</section>
+
+<!-- 多人大廳 -->
+<section id="screen-lobby" class="screen hidden">
+  <div class="menu-box">
+    <h2 class="pause-title">房間大廳</h2>
+    <p class="menu-desc">房間代碼</p>
+    <div id="room-code-display">------</div>
+    <p class="panel-note">把代碼分享給朋友，請他們在「多人遊玩」輸入代碼加入。</p>
+    <div id="lobby-players"></div>
+    <p class="panel-note" id="lobby-status">等待玩家加入…</p>
+    <nav class="menu-buttons">
+      <button id="btn-lobby-start" class="menu-btn primary hidden">開始探索</button>
+      <button id="btn-lobby-leave" class="menu-btn">離開房間</button>
+    </nav>
   </div>
 </section>
 
@@ -51,7 +99,7 @@
       <button data-val="2">2 瓶</button>
       <button data-val="3">3 瓶</button>
     </div>
-    <p class="panel-note">副武器固定為手槍（按 2 切換）。杏仁水按 Q 飲用，回復 40 點血量。選擇會自動儲存。</p>
+    <p class="panel-note">副武器固定為手槍（按 2 切換）。杏仁水按 Q 飲用，回復理智與少量血量。選擇會自動儲存。</p>
     <button class="menu-btn back-btn" data-back>返回主畫面</button>
   </div>
 </section>
@@ -86,13 +134,15 @@
   <div id="crosshair"><span class="ch t"></span><span class="ch b"></span><span class="ch l"></span><span class="ch r"></span><span class="ch dot"></span></div>
   <div id="hitmarker"></div>
   <div id="hud-top">
-    <div class="hud-chip">波次 <b id="hud-wave">1</b></div>
-    <div class="hud-chip">分數 <b id="hud-score">0</b></div>
-    <div class="hud-chip">實體 <b id="hud-enemies">0</b></div>
+    <div class="hud-chip">記憶碎片 <b id="hud-shards">0 / 5</b></div>
+    <div class="hud-chip" id="hud-objective">探索 Level 0，尋找碎片與出口</div>
   </div>
-  <div id="wave-banner" class="hidden"></div>
+  <div id="hud-teammates"></div>
+  <div id="memory-toast" class="hidden"></div>
+  <div id="interact-prompt" class="hidden"></div>
   <div id="hud-bottom-left">
     <div id="hp-bar-wrap"><div id="hp-bar"></div><span id="hp-text">100</span></div>
+    <div id="sanity-bar-wrap"><div id="sanity-bar"></div><span id="sanity-text">理智 100</span></div>
     <div id="hud-almond">杏仁水 ×<b id="hud-almond-count">0</b>（Q）</div>
   </div>
   <div id="hud-bottom-right">
@@ -112,6 +162,7 @@
   <button id="btn-touch-almond">杏仁水</button>
   <button id="btn-touch-jump">跳躍</button>
   <button id="btn-touch-pause">暫停</button>
+  <button id="btn-touch-interact" class="hidden">互動</button>
 </div>
 
 <!-- 暫停 -->
@@ -130,12 +181,13 @@
 <!-- 死亡結算 -->
 <section id="screen-death" class="screen hidden">
   <div class="menu-box">
-    <h2 class="death-title">你被實體吞沒了</h2>
-    <p class="menu-desc">黃色房間依舊寂靜，彷彿什麼都沒發生過。</p>
+    <h2 class="death-title" id="end-title">你被實體吞沒了</h2>
+    <p class="menu-desc" id="end-desc">黃色房間依舊寂靜，彷彿什麼都沒發生過。</p>
     <div class="death-stats">
-      <div><span>最終分數</span><b id="death-score">0</b></div>
-      <div><span>存活波次</span><b id="death-wave">1</b></div>
-      <div><span>擊殺實體</span><b id="death-kills">0</b></div>
+      <div><span>探索時間</span><b id="death-time">0:00</b></div>
+      <div><span>記憶碎片</span><b id="death-shards">0</b></div>
+      <div><span>擊退實體</span><b id="death-kills">0</b></div>
+      <div><span>評級</span><b id="death-grade">-</b></div>
     </div>
     <nav class="menu-buttons">
       <button id="btn-restart" class="menu-btn primary">重新開始</button>
@@ -145,7 +197,8 @@
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
-<script src="textures.js?v=20261216c"></script>
-<script src="script.js?v=20261216c"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="textures.js?v=20261216e"></script>
+<script src="script.js?v=20261216e"></script>
 </body>
 </html>

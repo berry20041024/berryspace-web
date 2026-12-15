@@ -10,6 +10,10 @@ if (typeof THREE === 'undefined') {
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
+function mulberry32(seed) { let a = seed >>> 0; return function () {
+  a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+let rng = Math.random;   // 世界生成專用（種子化，多人同步同一張圖）
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 /* ---------------- 資料 ---------------- */
@@ -131,7 +135,12 @@ const AudioSys = {
   drink() { this.burst(0.4, 800, 0.2, 'bandpass'); this.tone(440, 0.3, 0.15, 'sine', 660); },
   warn() { this.burst(0.7, 1400, 0.22, 'bandpass'); this.tone(196, 0.7, 0.2, 'sawtooth', 185); },
   enemyShoot() { this.tone(880, 0.3, 0.2, 'sawtooth', 220); },
-  wave() { this.tone(98, 1.1, 0.4, 'sawtooth', 92); this.burst(1.0, 400, 0.25); },
+  shard() { this.tone(880, 0.35, 0.22, 'sine'); setTimeout(() => this.tone(1318, 0.45, 0.2, 'sine'), 120);
+            setTimeout(() => this.tone(1760, 0.6, 0.14, 'sine'), 260); },
+  anomaly() { this.tone(1568, 0.8, 0.1, 'sine', 1244); this.burst(0.6, 6000, 0.05, 'highpass'); },
+  whisper() { this.burst(0.9, 1800, 0.07, 'bandpass'); this.tone(233, 0.9, 0.05, 'sine', 220); },
+  door() { this.burst(0.3, 300, 0.4); this.tone(82, 0.5, 0.4, 'sawtooth', 55); },
+  win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, 0.7, 0.22, 'sine'), i * 180)); },
   startHum() {
     if (!this.ctx || this.humNodes) return;
     const g = this.ctx.createGain(); g.gain.value = 0.016; g.connect(this.master);
@@ -181,7 +190,7 @@ function loadTex(url, rx, ry) {
   t.anisotropy = 4;
   return t;
 }
-const CELL = 5.2, GRID = 18, WALL_H = 4.6;   // 大格子 + 高天花板：大房間感
+const CELL = 5.2, GRID = 22, WALL_H = 4.6;   // 大格子 + 高天花板：大房間感
 const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
 const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
 const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
@@ -204,7 +213,8 @@ camera.add(flashlight.target);
 
 /* ---------------- 迷宮生成 ---------------- */
 let mazeGroup = null, wallBoxes = [], lightPanels = [], flickerPanels = [];
-function generateMaze() {
+function generateMaze(seed) {
+  rng = mulberry32(seed || 12345);
   if (mazeGroup) { scene.remove(mazeGroup); }
   mazeGroup = new THREE.Group();
   wallBoxes = []; lightPanels = []; flickerPanels = [];
@@ -221,15 +231,15 @@ function generateMaze() {
       return nx >= 0 && ny >= 0 && nx < GRID && ny < GRID && !visited[ny][nx];
     });
     if (!opts.length) { stack.pop(); continue; }
-    const [dx, dy, a, b] = opts[(Math.random() * opts.length) | 0];
+    const [dx, dy, a, b] = opts[(rng() * opts.length) | 0];
     walls[y][x][a] = false; walls[y + dy][x + dx][b] = false;
     visited[y + dy][x + dx] = true;
     stack.push([x + dx, y + dy]);
   }
   // 大量打通內牆：寬走廊、少死路，空間開闊（外圈邊界保留）
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
-    if (x < GRID - 1 && Math.random() < 0.42) { walls[y][x].e = false; walls[y][x + 1].w = false; }
-    if (y < GRID - 1 && Math.random() < 0.42) { walls[y][x].s = false; walls[y + 1][x].n = false; }
+    if (x < GRID - 1 && rng() < 0.42) { walls[y][x].e = false; walls[y][x + 1].w = false; }
+    if (y < GRID - 1 && rng() < 0.42) { walls[y][x].s = false; walls[y + 1][x].n = false; }
   }
   // 挖出數間大房間（2×2 ~ 4×3 格全打通）
   const carveRoom = (rx, ry, rw, rh) => {
@@ -239,8 +249,8 @@ function generateMaze() {
     }
   };
   for (let i = 0; i < 7; i++) {
-    const rw = 2 + ((Math.random() * 3) | 0), rh = 2 + ((Math.random() * 2) | 0);
-    carveRoom((Math.random() * (GRID - rw)) | 0, (Math.random() * (GRID - rh)) | 0, rw, rh);
+    const rw = 2 + ((rng() * 3) | 0), rh = 2 + ((rng() * 2) | 0);
+    carveRoom((rng() * (GRID - rw)) | 0, (rng() * (GRID - rh)) | 0, rw, rh);
   }
   carveRoom(0, 0, 3, 3);   // 出生區保證開闊，不被牆包住
   const half = GRID * CELL / 2;
@@ -274,7 +284,7 @@ function generateMaze() {
   const panelMat = new THREE.MeshBasicMaterial({ color:0xfff6cf });
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
-    if ((x + y) % 2 === 0 && Math.random() < 0.85)
+    if ((x + y) % 2 === 0 && rng() < 0.85)
       spots.push([x * CELL - half + CELL / 2, y * CELL - half + CELL / 2]);
   const panels = new THREE.InstancedMesh(panelGeo, panelMat, spots.length);
   spots.forEach(([x, z], i) => {
@@ -286,12 +296,12 @@ function generateMaze() {
   mazeGroup.add(panels);
   // 少數獨立閃爍燈
   for (let i = 0; i < 10; i++) {
-    const p = spots[(Math.random() * spots.length) | 0];
+    const p = spots[(rng() * spots.length) | 0];
     const mesh = new THREE.Mesh(panelGeo,
       new THREE.MeshBasicMaterial({ color:0xfff6cf }));
     mesh.position.set(p[0], WALL_H - 0.09, p[1]);
     mazeGroup.add(mesh);
-    flickerPanels.push({ mesh, phase:Math.random() * 100 });
+    flickerPanels.push({ mesh, phase:rng() * 100 });
   }
   scene.add(mazeGroup);
 }
@@ -450,18 +460,37 @@ function buildEnemyMesh(type) {
 
 /* ---------------- 遊戲狀態 ---------------- */
 const G = {
-  state:'menu',           // menu | equip | settings | playing | paused | dead
+  state:'menu',           // menu | mode | multi | lobby | equip | settings | playing | paused | dead
   settingsFrom:'menu',
-  hp:100, maxHp:100, almond:0,
-  wave:0, score:0, kills:0,
-  enemies:[], pickups:[], projectiles:[], tracers:[],
-  spawnQueue:0, spawnTimer:0, waveState:'idle', waveTimer:0,
+  hp:100, maxHp:100, sanity:100, almond:0,
+  shards:0, shardsNeed:5, kills:0, startTime:0, elapsed:0,
+  enemies:[], items:[], projectiles:[], tracers:[],
   weapons:{}, current:'rifle', fireCd:0, reloadTimer:0,
   yaw:0, pitch:0, recoil:0, gunKick:0, bloom:0, bobT:0, shake:0,
   velY:0, onGround:true, particles:[],
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
-  warnCd:0, msgTimer:0, time:0
+  warnCd:0, msgTimer:0, time:0, downed:false,
+  exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0
 };
+const MEMORIES = [
+  '……放學的鐘聲。走廊盡頭有人喊了你的名字，你回頭，卻想不起來是誰。',
+  '……雨天的公車站。鞋子濕透了，但那天的晚餐有熱湯。',
+  '……一張沒寄出的明信片。地址寫到一半，筆就沒水了。',
+  '……小時候躲在衣櫃裡，聽著外面找你的聲音，忍住不笑。',
+  '……便利商店的關門音樂。你站在冰櫃前，忘了自己要買什麼。',
+  '……有人把傘借給你，說下次再還。你們後來沒有再見面。',
+  '……凌晨的廚房。冰箱的光很亮，你站著喝完一杯水。',
+  '……考卷發下來的瞬間。分數不重要，你只記得窗外的雲。',
+  '……搬家那天，房間空得有回音。你在牆上找到自己小時候的身高記號。',
+  '……一通沒接到的電話。回撥過去，對方說打錯了。',
+  '……夏天的電風扇轉著，作業本的角落畫了一隻貓。',
+  '……你曾經答應自己，要記得這一天。現在你只記得這句話。'
+];
+const GRAFFITI = [
+  '出口不在門後', '聽到嗡嗡聲變大就跑', '杏仁水是真的', '不要相信窗戶',
+  '碎片記得你', '往燈亮的地方走', '牠們怕光', '這裡沒有二樓',
+  '數到五，再開門', '牆後面沒有人'
+];
 const playerPos = new THREE.Vector3(0, 1.62, 0);
 const raycaster = new THREE.Raycaster();
 
@@ -473,98 +502,255 @@ function resetWeapons() {
   G.current = loadout.weapon;
   buildGun(G.current);
 }
-function startGame() {
-  generateMaze();
+function clearWorld() {
   for (const e of G.enemies) scene.remove(e.mesh.group);
-  for (const p of G.pickups) scene.remove(p.mesh);
-  for (const p of G.projectiles) scene.remove(p.mesh);
-  G.enemies = []; G.pickups = []; G.projectiles = []; G.tracers = [];
-  for (const pt of G.particles) scene.remove(pt.points); G.particles = [];
+  for (const it of G.items) if (it.mesh) scene.remove(it.mesh);
+  for (const pr of G.projectiles) scene.remove(pr.mesh);
+  for (const t of G.tracers) scene.remove(t.line);
+  for (const pt of G.particles) scene.remove(pt.points);
+  G.enemies = []; G.items = []; G.projectiles = []; G.tracers = []; G.particles = [];
+  clearRemotePlayers();
+}
+function startGame(seed) {
+  seed = seed || ((Math.random() * 1e9) | 0);
+  G.seed = seed;
+  generateMaze(seed);
+  clearWorld();
   const [sx, sz] = cellCenter(1, 1);
   playerPos.set(sx, 1.62, sz);
   G.yaw = Math.PI * 0.75; G.pitch = 0;
-  G.hp = G.maxHp = 100;
+  G.hp = G.maxHp = 100; G.sanity = 100; G.downed = false;
   G.almond = loadout.almond + (loadout.gear === 'almond' ? 2 : 0);
-  G.wave = 0; G.score = 0; G.kills = 0;
+  G.shards = 0; G.kills = 0; G.startTime = performance.now(); G.elapsed = 0;
   G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
   G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
+  G.memoryIdx = (seed % MEMORIES.length + MEMORIES.length) % MEMORIES.length;
   flashlight.intensity = loadout.gear === 'flashlight' ? 60 : 22;
   flashlight.distance = loadout.gear === 'flashlight' ? 42 : 26;
   resetWeapons();
+  buildWorld(seed);
+  if (isHostOrSingle()) spawnInitialEnemies();
   G.state = 'playing';
   showScreen(null);
   $('hud').classList.remove('hidden');
   if (IS_TOUCH) $('touch-controls').classList.remove('hidden');
   else lockPointer();
   AudioSys.init(); AudioSys.startHum(); AudioSys.setHumLevel(0.02);
-  nextWave();
   updateHUD();
-  showMessage('實體正在靠近……活下去。');
+  showMessage('收集 ' + G.shardsNeed + ' 枚記憶碎片，找到出口門。');
 }
-function nextWave() {
-  G.wave++;
-  G.spawnQueue = 4 + G.wave * 2;
-  G.spawnTimer = 1.2;
-  G.waveState = 'spawning';
-  const banner = $('wave-banner');
-  banner.textContent = '第 ' + G.wave + ' 波';
-  banner.classList.remove('hidden');
-  setTimeout(() => banner.classList.add('hidden'), 2400);
-  AudioSys.wave();
-  updateHUD();
-}
-function pickEnemyType() {
-  const r = Math.random();
-  if (G.wave >= 3 && r < 0.22) return 'smiler';
-  if (G.wave >= 2 && r < 0.55) return 'hound';
-  return 'bacteria';
-}
-function spawnEnemy() {
-  let x = 0, z = 0, ok = false;
-  for (let i = 0; i < 40 && !ok; i++) {
-    const cx = (Math.random() * GRID) | 0, cy = (Math.random() * GRID) | 0;
-    [x, z] = cellCenter(cx, cy);
-    const d = Math.hypot(x - playerPos.x, z - playerPos.z);
-    ok = d > 14 && d < 34;
+/* 探索世界生成（種子化：多人所有人同一張圖） */
+function farCell(minDist) {
+  for (let i = 0; i < 200; i++) {
+    const cx = (rng() * GRID) | 0, cy = (rng() * GRID) | 0;
+    if (Math.hypot(cx - 1, cy - 1) >= minDist) return [cx, cy];
   }
-  const type = pickEnemyType();
+  return [GRID - 2, GRID - 2];
+}
+function textSprite(text, color, size) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.font = 'bold 52px "PingFang TC","Microsoft JhengHei",sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color || 'rgba(60,40,10,0.85)';
+  ctx.fillText(text, 256, 64);
+  const tex = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size || 2.6, (size || 2.6) / 4),
+    new THREE.MeshBasicMaterial({ map:tex, transparent:true, side:THREE.DoubleSide }));
+  return mesh;
+}
+function addItem(kind, x, z, mesh, label) {
+  const it = { id:G.items.length, kind, x, z, mesh, label, taken:false, t:rng() * 9, used:false };
+  if (mesh) { mesh.position.x = x; mesh.position.z = z; scene.add(mesh); }
+  G.items.push(it);
+  return it;
+}
+function buildWorld(seed) {
+  rng = mulberry32(seed ^ 0x9e3779b9);
+  const usedCells = new Set(['1,1']);
+  const place = minDist => {
+    for (let i = 0; i < 200; i++) {
+      const [cx, cy] = farCell(minDist);
+      const key = cx + ',' + cy;
+      if (!usedCells.has(key)) { usedCells.add(key); return cellCenter(cx, cy); }
+    }
+    return cellCenter(GRID - 2, GRID - 2);
+  };
+  // 出口門（離出生點夠遠）
+  {
+    const [x, z] = place(GRID * 0.85);
+    G.exitPos = { x, z };
+    const g = new THREE.Group();
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.7, 3.1, 0.24),
+      new THREE.MeshStandardMaterial({ color:0x3a2c10, roughness:0.7 }));
+    frame.position.y = 1.55; g.add(frame);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.85, 0.14),
+      new THREE.MeshStandardMaterial({ color:0x6a4a16, roughness:0.55,
+        emissive:0x2a1c04, emissiveIntensity:0.7 }));
+    door.position.set(0, 1.43, 0.08); g.add(door);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3.0),
+      new THREE.MeshBasicMaterial({ color:0xfff2b8, transparent:true, opacity:0.16,
+        blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide }));
+    glow.position.set(0, 1.5, 0.22); g.add(glow);
+    const sign = textSprite('出口 EXIT', '#ffe9a8', 1.9);
+    sign.position.set(0, 3.45, 0.2); g.add(sign);
+    const light = new THREE.PointLight(0xffe9a8, 16, 13, 1.8);
+    light.position.set(0, 2.6, 1.2); g.add(light);
+    g.rotation.y = rng() * Math.PI * 2;
+    addItem('exit', x, z, g, '出口門');
+  }
+  // 記憶碎片 ×12（需要 5）
+  for (let i = 0; i < 12; i++) {
+    const [x, z] = place(4);
+    const g = new THREE.Group();
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.24),
+      new THREE.MeshStandardMaterial({ color:0xbfe0ff, emissive:0x6ab0ff,
+        emissiveIntensity:1.6, roughness:0.15, transparent:true, opacity:0.92 }));
+    shard.position.y = 1.25; shard.scale.y = 1.9; g.add(shard);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10),
+      new THREE.MeshBasicMaterial({ color:0x9fd0ff, transparent:true, opacity:0.16,
+        blending:THREE.AdditiveBlending, depthWrite:false }));
+    halo.position.y = 1.25; g.add(halo);
+    addItem('shard', x, z, g, '記憶碎片');
+  }
+  // 杏仁水 ×9、彈藥箱 ×9
+  for (let i = 0; i < 9; i++) {
+    const [x, z] = place(3);
+    const g = new THREE.Group();
+    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
+      new THREE.MeshStandardMaterial({ color:0xf5ead0, roughness:0.3,
+        emissive:0x8a6d2a, emissiveIntensity:0.55 }));
+    bottle.position.y = 0.55; g.add(bottle);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 10),
+      new THREE.MeshStandardMaterial({ color:0xc9a93c, roughness:0.4 }));
+    cap.position.y = 0.8; g.add(cap);
+    addItem('almond', x, z, g, '杏仁水');
+  }
+  for (let i = 0; i < 9; i++) {
+    const [x, z] = place(3);
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
+      new THREE.MeshStandardMaterial({ color:0x556b2f, roughness:0.7,
+        emissive:0x2a3d12, emissiveIntensity:0.6 }));
+    box.position.y = 0.35; g.add(box);
+    addItem('ammo', x, z, g, '彈藥箱');
+  }
+  // 補給櫃 ×6（E 互動開出隨機補給）
+  for (let i = 0; i < 6; i++) {
+    const [x, z] = place(5);
+    const g = new THREE.Group();
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.55),
+      new THREE.MeshStandardMaterial({ color:0x7a6a3a, roughness:0.65, metalness:0.3 }));
+    cab.position.y = 0.95; g.add(cab);
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.7, 0.04),
+      new THREE.MeshBasicMaterial({ color:0x2a2008 }));
+    slit.position.set(0, 0.95, 0.29); g.add(slit);
+    g.rotation.y = rng() * Math.PI * 2;
+    addItem('cabinet', x, z, g, '補給櫃');
+  }
+  // 假出口門 ×4
+  for (let i = 0; i < 4; i++) {
+    const [x, z] = place(6);
+    const g = new THREE.Group();
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.85, 0.16),
+      new THREE.MeshStandardMaterial({ color:0x5a3d12, roughness:0.6 }));
+    door.position.y = 1.43; g.add(door);
+    const sign = textSprite('出口', 'rgba(255,233,168,0.9)', 1.4);
+    sign.position.set(0, 3.3, 0.15); g.add(sign);
+    g.rotation.y = rng() * Math.PI * 2;
+    addItem('fakedoor', x, z, g, '奇怪的門');
+  }
+  // 異常窗戶 ×4
+  for (let i = 0; i < 4; i++) {
+    const [x, z] = place(6);
+    const g = new THREE.Group();
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.1),
+      new THREE.MeshBasicMaterial({ color:0xeaf4ff, side:THREE.DoubleSide }));
+    win.position.y = 2.1; g.add(win);
+    const barV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.1, 0.05),
+      new THREE.MeshStandardMaterial({ color:0x4a3a18 }));
+    barV.position.y = 2.1; g.add(barV);
+    const barH = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.07, 0.05),
+      new THREE.MeshStandardMaterial({ color:0x4a3a18 }));
+    barH.position.y = 2.1; g.add(barH);
+    const light = new THREE.PointLight(0xd8ecff, 12, 11, 1.8);
+    light.position.set(0, 2.1, 0.8); g.add(light);
+    g.rotation.y = rng() * Math.PI * 2;
+    addItem('window', x, z, g, '異常窗戶');
+  }
+  // 牆上塗鴉 ×9（地標提示）
+  for (let i = 0; i < 9; i++) {
+    const [x, z] = place(3);
+    const g = new THREE.Group();
+    const txt = textSprite(GRAFFITI[(rng() * GRAFFITI.length) | 0],
+      'rgba(70,45,12,0.88)', 3.0);
+    txt.position.y = 2.0; txt.rotation.z = (rng() - 0.5) * 0.12; g.add(txt);
+    g.rotation.y = rng() * Math.PI * 2;
+    addItem('graffiti', x, z, g, '塗鴉');
+  }
+  // 閃爍異常燈光區 ×5（靠近理智下降）
+  for (let i = 0; i < 5; i++) {
+    const [x, z] = place(6);
+    const g = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.07, 0.7),
+      new THREE.MeshBasicMaterial({ color:0xffd0d0 }));
+    panel.position.y = WALL_H - 0.12; g.add(panel);
+    const light = new THREE.PointLight(0xffb0b0, 14, 14, 1.8);
+    light.position.y = WALL_H - 0.6; g.add(light);
+    const it = addItem('anomaly', x, z, g, '異常燈光');
+    it.light = light; it.panel = panel;
+  }
+}
+/* 實體：巡邏 / 潛伏，玩家靠近或槍聲才追擊（房主或單人模擬） */
+let enemySeq = 0;
+function spawnEnemyAt(x, z, type) {
   const base = ENEMY_TYPES[type];
-  const hpScale = 1 + (G.wave - 1) * 0.18;
   const mesh = buildEnemyMesh(type);
   mesh.group.position.set(x, 0, z);
   scene.add(mesh.group);
   mesh.parts.forEach(part => { part.material = part.material.clone(); });
   const enemy = {
-    type, mesh, hp:base.hp * hpScale, maxHp:base.hp * hpScale, kx:0, kz:0,
-    speed:base.speed * rand(0.9, 1.1) * (1 + Math.min(0.35, G.wave * 0.02)),
-    damage:base.damage, score:base.score, radius:base.radius,
-    range:base.range, atkCd:0, flash:0, walkT:rand(0, 9), dead:false
+    id:enemySeq++, type, mesh, hp:base.hp, maxHp:base.hp, kx:0, kz:0,
+    speed:base.speed * rand(0.9, 1.08), damage:base.damage, score:base.score,
+    radius:base.radius, range:base.range, atkCd:0, flash:0,
+    walkT:rand(0, 9), dead:false, state:'patrol',
+    tx:x, tz:z, retargetT:rand(0, 4), alertT:0, targetSlot:null
   };
   mesh.parts.forEach(p => { p.userData.enemy = enemy; });
   G.enemies.push(enemy);
+  return enemy;
+}
+function spawnInitialEnemies() {
+  enemySeq = 0;
+  const count = 6 + (MP.active ? MP.players.length : 0);
+  const types = ['bacteria', 'hound', 'bacteria', 'hound', 'smiler', 'bacteria', 'hound', 'smiler', 'hound', 'bacteria'];
+  for (let i = 0; i < count; i++) {
+    const [cx, cy] = farCell(8);
+    const [x, z] = cellCenter(cx, cy);
+    spawnEnemyAt(x, z, types[i % types.length]);
+  }
 }
 function dropPickup(x, z) {
   const r = Math.random();
-  if (r > 0.42) return;
-  const kind = r < 0.22 ? 'almond' : 'ammo';
+  if (r > 0.5) return;
+  const kind = r < 0.16 ? 'shard' : r < 0.34 ? 'almond' : 'ammo';
   const g = new THREE.Group();
-  if (kind === 'almond') {
+  if (kind === 'shard') {
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22),
+      new THREE.MeshStandardMaterial({ color:0xbfe0ff, emissive:0x6ab0ff, emissiveIntensity:1.6 }));
+    shard.position.y = 1.1; shard.scale.y = 1.9; g.add(shard);
+  } else if (kind === 'almond') {
     const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
-      new THREE.MeshStandardMaterial({ color:0xf5ead0, roughness:0.3,
-        emissive:0x8a6d2a, emissiveIntensity:0.55 }));
-    bottle.position.y = 0.35; g.add(bottle);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 10),
-      new THREE.MeshStandardMaterial({ color:0xc9a93c, roughness:0.4 }));
-    cap.position.y = 0.6; g.add(cap);
+      new THREE.MeshStandardMaterial({ color:0xf5ead0, emissive:0x8a6d2a, emissiveIntensity:0.55 }));
+    bottle.position.y = 0.55; g.add(bottle);
   } else {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.3),
-      new THREE.MeshStandardMaterial({ color:0x556b2f, roughness:0.7,
-        emissive:0x2a3d12, emissiveIntensity:0.6 }));
-    box.position.y = 0.3; g.add(box);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
+      new THREE.MeshStandardMaterial({ color:0x556b2f, emissive:0x2a3d12, emissiveIntensity:0.6 }));
+    box.position.y = 0.35; g.add(box);
   }
-  g.position.set(x, 0, z);
-  scene.add(g);
-  G.pickups.push({ kind, mesh:g, t:rand(0, 9) });
+  const it = addItem(kind, x, z, g, kind === 'shard' ? '記憶碎片' : kind === 'almond' ? '杏仁水' : '彈藥箱');
+  it.dynamic = true;
+  if (MP.active && MP.isHost) mpBroadcast({ t:'drop', kind, x, z, id:it.id });
 }
 
 /* ---------------- 戰鬥 ---------------- */
@@ -572,28 +758,59 @@ function showMessage(text) {
   $('hud-message').textContent = text;
   G.msgTimer = 3;
 }
-function damagePlayer(amount) {
-  if (G.state !== 'playing') return;
+function damagePlayer(amount, sanityHit) {
+  if (G.state !== 'playing' || G.downed) return;
   if (loadout.gear === 'armor') amount *= 0.7;
   G.hp -= amount;
+  if (sanityHit) G.sanity = Math.max(0, G.sanity - sanityHit);
   G.shake = Math.min(0.5, G.shake + 0.22);
   $('damage-flash').style.opacity = 1;
   setTimeout(() => { $('damage-flash').style.opacity = G.hp < 30 ? 0.45 : 0; }, 140);
   AudioSys.hurt();
   updateHUD();
-  if (G.hp <= 0) die();
+  if (G.hp <= 0 || G.sanity <= 0) onPlayerDown();
 }
-function die() {
+function onPlayerDown() {
+  G.hp = Math.max(0, G.hp);
+  if (MP.active) {
+    G.downed = true; G.firing = false;
+    showMessage('你倒下了！等待隊友靠近按 E 扶你起來。');
+    mpSendState(true);
+    updateHUD();
+  } else {
+    endGame(false, G.sanity <= 0 ? '理智耗盡，你成了黃色房間的一部分。'
+      : '黃色房間依舊寂靜，彷彿什麼都沒發生過。');
+  }
+}
+function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec));
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+function endGame(won, desc, gradeOverride) {
+  if (G.state === 'dead') return;
   G.state = 'dead';
   G.firing = false;
+  G.elapsed = (performance.now() - G.startTime) / 1000;
   if (document.pointerLockElement) document.exitPointerLock();
   $('hud').classList.add('hidden');
   $('touch-controls').classList.add('hidden');
-  $('death-score').textContent = G.score;
-  $('death-wave').textContent = G.wave;
+  $('sanity-overlay').style.opacity = 0;
+  $('end-title').textContent = won ? '你切出去了' : '你被留在 Level 0';
+  $('end-title').style.color = won ? '#f7dc6f' : '';
+  $('end-desc').textContent = desc || '';
+  $('death-time').textContent = fmtTime(G.elapsed);
+  $('death-shards').textContent = G.shards;
   $('death-kills').textContent = G.kills;
+  let grade = gradeOverride || '-';
+  if (won && !gradeOverride) {
+    const score = G.shards * 100 + G.kills * 40 - G.elapsed * 0.6 + G.sanity;
+    grade = score > 900 ? 'S' : score > 700 ? 'A' : score > 480 ? 'B' : 'C';
+  }
+  $('death-grade').textContent = grade;
+  $('btn-restart').textContent = MP.active ? '回主畫面' : '重新開始';
   showScreen('screen-death');
   AudioSys.setHumLevel(0.008);
+  if (won) AudioSys.win();
 }
 function tryFire() {
   const w = WEAPONS[G.current], st = G.weapons[G.current];
@@ -612,6 +829,14 @@ function tryFire() {
   muzzleFlash.scale.setScalar(rand(0.9, 1.5) * (G.current === 'sniper' || G.current === 'shotgun' ? 1.5 : 1));
   muzzleLight.intensity = 26;
   AudioSys.shoot(G.current);
+  alertEnemies(playerPos.x, playerPos.z, 26);   // 槍聲引來實體
+  if (MP.active && !MP.isHost) {
+    const o = camera.getWorldPosition(new THREE.Vector3());
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    mpSendToHost({ t:'shoot', weapon:G.current, ox:o.x, oy:o.y, oz:o.z, dx:d.x, dy:d.y, dz:d.z });
+    updateHUD();
+    return;
+  }
   const origin = camera.getWorldPosition(new THREE.Vector3());
   for (let i = 0; i < w.pellets; i++) {
     const sp = w.spread + G.bloom;
@@ -666,6 +891,7 @@ function spawnParticles(at, color, count, speed, life) {
 function hitEnemy(enemy, damage, dir, point) {
   if (enemy.dead) return;
   enemy.hp -= damage;
+  enemy.state = 'chase'; enemy.alertT = 8;
   enemy.flash = 0.12;
   if (dir) {   // 擊退（重型敵人抗性高）
     const kb = damage * 0.045 / (enemy.type === 'bacteria' ? 2.2 : 1);
@@ -686,7 +912,8 @@ function hitEnemy(enemy, damage, dir, point) {
     spawnParticles(kp, 0x111114, 42, 4.2, 0.8);      // 擊殺碎裂
     spawnParticles(kp, 0xf7dc6f, 18, 3.0, 0.6);
     dropPickup(enemy.mesh.group.position.x, enemy.mesh.group.position.z);
-    showMessage('擊殺' + ENEMY_TYPES[enemy.type].name + ' +' + enemy.score);
+    showMessage('擊退了' + ENEMY_TYPES[enemy.type].name);
+    if (MP.active && MP.isHost) mpBroadcast({ t:'enemyDead', id:enemy.id, kills:G.kills });
   } else AudioSys.hit();
   updateHUD();
 }
@@ -716,25 +943,29 @@ function switchWeapon(kind) {
 function drinkAlmond() {
   if (G.state !== 'playing') return;
   if (G.almond <= 0) { showMessage('沒有杏仁水了！'); return; }
-  if (G.hp >= G.maxHp) { showMessage('血量已滿'); return; }
+  if (G.hp >= G.maxHp && G.sanity >= 100) { showMessage('狀態很好，不需要喝'); return; }
   G.almond--;
-  G.hp = Math.min(G.maxHp, G.hp + 40);
+  G.hp = Math.min(G.maxHp, G.hp + 25);
+  G.sanity = Math.min(100, G.sanity + 45);
   AudioSys.drink();
-  showMessage('喝下杏仁水，回復 40 點血量');
+  showMessage('杏仁的香氣讓你清醒了些（理智 +45）');
   if (G.hp >= 30) $('damage-flash').style.opacity = 0;
   updateHUD();
 }
 
 /* ---------------- HUD ---------------- */
 function updateHUD() {
-  $('hud-wave').textContent = Math.max(1, G.wave);
-  $('hud-score').textContent = G.score;
-  $('hud-enemies').textContent =
-    G.enemies.filter(e => !e.dead).length + G.spawnQueue;
+  $('hud-shards').textContent = G.shards + ' / ' + G.shardsNeed;
+  $('hud-objective').textContent = G.shards >= G.shardsNeed
+    ? '碎片足夠了——找到出口門！' : '探索 Level 0，尋找碎片與出口';
   const pct = clamp(G.hp / G.maxHp * 100, 0, 100);
   $('hp-bar').style.width = pct + '%';
   $('hp-bar').className = G.hp < 30 ? 'low' : '';
-  $('hp-text').textContent = Math.ceil(Math.max(0, G.hp));
+  $('hp-text').textContent = G.downed ? '倒地' : Math.ceil(Math.max(0, G.hp));
+  const sp = clamp(G.sanity, 0, 100);
+  $('sanity-bar').style.width = sp + '%';
+  $('sanity-bar').className = G.sanity < 30 ? 'low' : '';
+  $('sanity-text').textContent = '理智 ' + Math.ceil(sp);
   $('hud-almond-count').textContent = G.almond;
   const st = G.weapons[G.current];
   if (st) {
@@ -743,6 +974,24 @@ function updateHUD() {
     $('hud-mag').className = st.mag === 0 ? 'empty' : '';
     $('hud-reserve').textContent = st.reserve;
   }
+  renderTeammates();
+}
+function renderTeammates() {
+  const box = $('hud-teammates');
+  if (!MP.active) { box.innerHTML = ''; return; }
+  box.innerHTML = MP.players.filter(pl => pl.slot !== MP.mySlot).map(pl =>
+    '<div class="teammate-chip' + (pl.downed ? ' downed' : '') + '">玩家' + pl.slot +
+    (pl.downed ? ' · 倒地！' : ' · 血量 ' + Math.ceil(Math.max(0, pl.hp || 0))) + '</div>').join('');
+}
+function showMemory() {
+  const text = MEMORIES[G.memoryIdx % MEMORIES.length];
+  G.memoryIdx++;
+  const toast = $('memory-toast');
+  toast.textContent = '記憶碎片（' + G.shards + '/' + G.shardsNeed + '）\n' + text;
+  toast.style.whiteSpace = 'pre-line';
+  toast.classList.remove('hidden');
+  clearTimeout(showMemory._t);
+  showMemory._t = setTimeout(() => toast.classList.add('hidden'), 4200);
 }
 
 /* ---------------- 主迴圈 ---------------- */
@@ -758,7 +1007,7 @@ function animate() {
     f.mesh.material.color.setScalar(n > 0.55 ? 0.25 : 1).multiply(
       new THREE.Color(0xfff6cf));
   }
-  if (G.state === 'playing') updateGame(dt);
+  if (G.state === 'playing' || (G.state === 'paused' && MP.active)) updateGame(dt);
   else if (G.state !== 'paused' && G.state !== 'dead') updateMenuCamera(dt);
   renderer.render(scene, camera);
 }
@@ -786,11 +1035,29 @@ function placePoolLights(center) {
     poolLights[i].intensity = 19 + Math.sin(G.time * 47 + i * 9) * 1.1;
   });
 }
+function alertEnemies(x, z, radius) {
+  if (!isHostOrSingle()) return;
+  for (const e of G.enemies) {
+    if (e.dead) continue;
+    const pos = e.mesh.group.position;
+    if (Math.hypot(pos.x - x, pos.z - z) < radius) { e.state = 'chase'; e.alertT = 8; }
+  }
+}
+function allPlayerPositions() {
+  // 房主/單人模擬用：自己 + 遠端玩家
+  const list = [{ slot:MP.mySlot || 1, x:playerPos.x, z:playerPos.z, downed:G.downed, local:true }];
+  if (MP.active && MP.isHost)
+    for (const pl of MP.players)
+      if (pl.slot !== MP.mySlot && pl.x !== undefined)
+        list.push({ slot:pl.slot, x:pl.x, z:pl.z, downed:pl.downed, local:false });
+  return list;
+}
 function updateGame(dt) {
-  gunGroup.visible = true;
-  // 移動
+  gunGroup.visible = !G.downed;
+  G.elapsed = (performance.now() - G.startTime) / 1000;
+  // 移動（倒地不能動）
   const sprint = G.keys['ShiftLeft'] || G.keys['ShiftRight'] || G.sprintTouch;
-  const speed = sprint ? 6.4 : 4.3;
+  const speed = G.downed ? 0 : sprint ? 6.4 : 4.3;
   let mx = (G.keys['KeyD'] ? 1 : 0) - (G.keys['KeyA'] ? 1 : 0) + G.joyX;
   let mz = (G.keys['KeyS'] ? 1 : 0) - (G.keys['KeyW'] ? 1 : 0) + G.joyY;
   const len = Math.hypot(mx, mz);
@@ -799,29 +1066,60 @@ function updateGame(dt) {
   playerPos.x += (mx * cos + mz * sin) * speed * dt;
   playerPos.z += (-mx * sin + mz * cos) * speed * dt;
   collide(playerPos, 0.42);
-  // 跳躍：重力 + 落地（眼高 1.62，跳高約 1.15m，頭頂遠低於 4.6m 天花板）
   if (!G.onGround) {
     G.velY -= 22 * dt;
     playerPos.y += G.velY * dt;
     if (playerPos.y <= 1.62) {
       playerPos.y = 1.62; G.velY = 0; G.onGround = true;
-      G.shake = Math.min(0.3, G.shake + 0.05);   // 落地輕震
+      G.shake = Math.min(0.3, G.shake + 0.05);
     }
   }
-  const moving = len > 0.1;
+  const moving = len > 0.1 && !G.downed;
   if (moving && G.onGround) G.bobT += dt * (sprint ? 11 : 8);
   G.shake = Math.max(0, G.shake - dt * 1.6);
-  G.recoil *= Math.max(0, 1 - dt * 7);        // 視角後座力回復
-  G.gunKick *= Math.max(0, 1 - dt * 9);       // 槍身回復
-  G.bloom = Math.max(0, G.bloom - dt * 0.06); // 準心擴散回復
+  G.recoil *= Math.max(0, 1 - dt * 7);
+  G.gunKick *= Math.max(0, 1 - dt * 9);
+  G.bloom = Math.max(0, G.bloom - dt * 0.06);
   $('crosshair').style.setProperty('--spread', (G.bloom * 900).toFixed(1) + 'px');
+  // 理智：緩慢下降，異常區/實體靠近更快
+  if (!G.downed && G.state === 'playing') {
+    let drain = 0.55;
+    for (const it of G.items) {
+      if (it.kind === 'anomaly' && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 6) drain += 3.2;
+      if (it.kind === 'window' && !it.used && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 3.5) drain += 1.2;
+    }
+    let nearestE = 1e9;
+    for (const e of G.enemies) if (!e.dead)
+      nearestE = Math.min(nearestE, Math.hypot(e.mesh.group.position.x - playerPos.x,
+        e.mesh.group.position.z - playerPos.z));
+    if (nearestE < 8) drain += (8 - nearestE) * 0.55;
+    G.sanity = Math.max(0, G.sanity - drain * dt);
+    if (G.sanity < 35) {
+      G.halluCd -= dt;
+      if (G.halluCd <= 0) {
+        G.halluCd = rand(4, 9);
+        AudioSys.whisper();
+        if (Math.random() < 0.5) flickerOverlay();
+        if (G.sanity < 18 && isHostOrSingle() && Math.random() < 0.4) {
+          const a = rand(0, Math.PI * 2);
+          spawnEnemyAt(playerPos.x + Math.cos(a) * 16, playerPos.z + Math.sin(a) * 16, 'smiler');
+          showMessage('黑暗裡有什麼在看著你……');
+        }
+      }
+    }
+    if (G.sanity <= 0) onPlayerDown();
+    if ((G.time * 2 | 0) !== ((G.time - dt) * 2 | 0)) updateHUD();
+  }
+  const sanityRoll = G.sanity < 40 ? Math.sin(G.time * 1.7) * 0.035 * (40 - G.sanity) / 40 : 0;
+  $('sanity-overlay').style.opacity = G.sanity < 45 ? (45 - G.sanity) / 45 * 0.9 : 0;
+  const eyeY = G.downed ? 0.55 : playerPos.y;
   camera.position.set(
     playerPos.x + rand(-1, 1) * G.shake * 0.05,
-    playerPos.y + (moving && G.onGround ? Math.sin(G.bobT) * 0.035 : 0)
+    eyeY + (moving && G.onGround ? Math.sin(G.bobT) * 0.035 : 0)
       + rand(-1, 1) * G.shake * 0.05,
     playerPos.z);
   camera.rotation.order = 'YXZ';
-  camera.rotation.set(G.pitch + G.recoil, G.yaw, 0);  // z 必須歸零，否則主畫面 lookAt 的 roll 會讓畫面上下顛倒
+  camera.rotation.set(G.pitch + G.recoil, G.yaw, sanityRoll);
   gunGroup.position.z = -0.55 + G.gunKick * 0.55;
   gunGroup.position.y = -0.24 + (moving && G.onGround ? Math.sin(G.bobT) * 0.012 : 0)
     + G.gunKick * 0.16 - (G.reloadTimer > 0 ? 0.09 : 0);
@@ -831,34 +1129,13 @@ function updateGame(dt) {
   if (muzzleLight) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 260);
   placePoolLights(playerPos);
 
-  // 射擊 / 換彈
   G.fireCd -= dt;
-  if (G.firing && (WEAPONS[G.current].auto || !G.firedOnce)) {
+  if (G.firing && !G.downed && (WEAPONS[G.current].auto || !G.firedOnce)) {
     tryFire(); G.firedOnce = true;
   }
   if (G.reloadTimer > 0) {
     G.reloadTimer -= dt;
     if (G.reloadTimer <= 0) finishReload();
-  }
-  // 波次生成
-  if (G.spawnQueue > 0) {
-    G.spawnTimer -= dt;
-    const alive = G.enemies.filter(e => !e.dead).length;
-    if (G.spawnTimer <= 0 && alive < 12) {
-      spawnEnemy(); G.spawnQueue--;
-      G.spawnTimer = Math.max(0.5, 1.6 - G.wave * 0.1);
-      updateHUD();
-    }
-  } else if (G.enemies.every(e => e.dead) && G.waveState === 'spawning') {
-    G.waveState = 'intermission';
-    G.waveTimer = 4;
-    G.score += 200;
-    showMessage('第 ' + G.wave + ' 波清除！獎勵 +200，下一波即將到來');
-    updateHUD();
-  }
-  if (G.waveState === 'intermission') {
-    G.waveTimer -= dt;
-    if (G.waveTimer <= 0) nextWave();
   }
   for (let i = G.particles.length - 1; i >= 0; i--) {
     const pt = G.particles[i];
@@ -878,8 +1155,40 @@ function updateGame(dt) {
       G.particles.splice(i, 1);
     }
   }
-  updateEnemies(dt);
-  updatePickups(dt);
+  if (isHostOrSingle()) {
+    updateEnemies(dt);
+    // 實體在遠處重生，保持探索壓力
+    G.enemyRespawnT -= dt;
+    const alive = G.enemies.filter(e => !e.dead).length;
+    const target = 6 + (MP.active ? MP.players.length : 0);
+    if (alive < target && G.enemyRespawnT <= 0) {
+      G.enemyRespawnT = 14;
+      const a = rand(0, Math.PI * 2), d = rand(30, 44);
+      const types = ['bacteria', 'hound', 'smiler'];
+      spawnEnemyAt(clamp(playerPos.x + Math.cos(a) * d, -GRID * CELL / 2 + 3, GRID * CELL / 2 - 3),
+        clamp(playerPos.z + Math.sin(a) * d, -GRID * CELL / 2 + 3, GRID * CELL / 2 - 3),
+        types[(Math.random() * 3) | 0]);
+    }
+    if (MP.active && MP.isHost) {
+      mpSnapshotT -= dt;
+      if (mpSnapshotT <= 0) { mpSnapshotT = 0.1; mpSendSnapshot(); }
+      // 全員倒下判定
+      const all = allPlayerPositions();
+      if (all.length && all.every(pl => pl.downed)) {
+        mpBroadcast({ t:'lose', desc:'全員倒下，黃色房間把你們留了下來。' });
+        endGame(false, '全員倒下，黃色房間把你們留了下來。');
+      }
+    }
+  } else {
+    updateGuestEnemies(dt);
+  }
+  if (MP.active) {
+    mpStateT -= dt;
+    if (mpStateT <= 0) { mpStateT = 0.1; mpSendState(); }
+    updateRemotePlayers(dt);
+  }
+  updateItems(dt);
+  updateInteractPrompt();
   updateProjectiles(dt);
   for (let i = G.tracers.length - 1; i >= 0; i--) {
     const t = G.tracers[i];
@@ -894,21 +1203,83 @@ function updateGame(dt) {
   G.warnCd -= dt;
 }
 function updateEnemies(dt) {
-  let nearest = 1e9;
+  const players = allPlayerPositions().filter(pl => !pl.downed);
+  let nearestLocal = 1e9;
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
     const pos = e.mesh.group.position;
     if (e.dead) {
       pos.y -= dt * 0.9;
       e.mesh.group.rotation.x -= dt * 1.8;
-      if (pos.y < -2.4) { scene.remove(e.mesh.group); G.enemies.splice(i, 1); updateHUD(); }
+      if (pos.y < -2.4) { scene.remove(e.mesh.group); G.enemies.splice(i, 1); }
       continue;
     }
-    const dx = playerPos.x - pos.x, dz = playerPos.z - pos.z;
-    const dist = Math.hypot(dx, dz);
-    nearest = Math.min(nearest, dist);
-    e.mesh.group.rotation.y = Math.atan2(dx, dz);
-    e.walkT += dt * e.speed * 2.2;
+    // 找最近的活著玩家
+    let target = null, targetDist = 1e9;
+    for (const pl of players) {
+      const d = Math.hypot(pl.x - pos.x, pl.z - pos.z);
+      if (d < targetDist) { targetDist = d; target = pl; }
+    }
+    nearestLocal = Math.min(nearestLocal,
+      Math.hypot(playerPos.x - pos.x, playerPos.z - pos.z));
+    if (target && targetDist < 13) { e.state = 'chase'; e.alertT = Math.max(e.alertT, 4); }
+    e.alertT -= dt;
+    if (e.alertT <= 0 && targetDist > 16) e.state = 'patrol';
+    let moveX = 0, moveZ = 0, spd = e.speed;
+    if (e.state === 'chase' && target) {
+      const dx = target.x - pos.x, dz = target.z - pos.z;
+      e.mesh.group.rotation.y = Math.atan2(dx, dz);
+      const base = ENEMY_TYPES[e.type];
+      const stopDist = base.ranged ? 7.5 : base.range * 0.85;
+      if (e.type === 'smiler' && target.local && loadout.gear === 'flashlight' && targetDist < 12) spd *= 0.55;
+      if (targetDist > stopDist) { moveX = dx / targetDist; moveZ = dz / targetDist; }
+      e.atkCd -= dt;
+      if (base.ranged) {
+        if (targetDist < base.range && e.atkCd <= 0) {
+          e.atkCd = base.atkCd;
+          const from = pos.clone(); from.y = 2.0;
+          const dir = new THREE.Vector3(target.x - from.x, 0.1, target.z - from.z).normalize();
+          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10),
+            new THREE.MeshBasicMaterial({ color:0xbb88ff }));
+          orb.position.copy(from);
+          scene.add(orb);
+          G.projectiles.push({ mesh:orb, vel:dir.multiplyScalar(9), damage:e.damage, life:4 });
+          if (MP.active && MP.isHost)
+            mpBroadcast({ t:'orb', x:from.x, y:from.y, z:from.z,
+              vx:dir.x * 9, vy:dir.y * 9, vz:dir.z * 9, damage:e.damage });
+          AudioSys.enemyShoot();
+        }
+      } else if (targetDist < base.range && e.atkCd <= 0) {
+        e.atkCd = base.atkCd;
+        if (target.local) damagePlayer(e.damage, 4);
+        else mpSendToSlot(target.slot, { t:'damage', amount:e.damage, sanity:4 });
+      }
+    } else {
+      // 巡邏：走向隨機目標點
+      e.retargetT -= dt;
+      const dx = e.tx - pos.x, dz = e.tz - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.5 || e.retargetT <= 0) {
+        e.retargetT = rand(6, 14);
+        const [cx, cy] = farCell(3);
+        [e.tx, e.tz] = cellCenter(cx, cy);
+      } else {
+        moveX = dx / d; moveZ = dz / d; spd = e.speed * 0.38;
+        e.mesh.group.rotation.y = Math.atan2(dx, dz);
+      }
+    }
+    if (moveX || moveZ) {
+      pos.x += moveX * spd * dt;
+      pos.z += moveZ * spd * dt;
+      for (const o of G.enemies) {
+        if (o === e || o.dead) continue;
+        const ox = pos.x - o.mesh.group.position.x, oz = pos.z - o.mesh.group.position.z;
+        const od = Math.hypot(ox, oz);
+        if (od > 0.01 && od < 1.1) { pos.x += ox / od * dt * 1.4; pos.z += oz / od * dt * 1.4; }
+      }
+      collide(pos, e.radius);
+    }
+    e.walkT += dt * spd * 2.2;
     e.mesh.group.position.y = Math.abs(Math.sin(e.walkT)) * 0.07;
     e.mesh.group.rotation.z = Math.sin(e.walkT) * 0.045;
     if (Math.abs(e.kx) > 0.01 || Math.abs(e.kz) > 0.01) {
@@ -932,76 +1303,225 @@ function updateEnemies(dt) {
       });
       e.mesh.group.scale.setScalar(1);
     }
-    const base = ENEMY_TYPES[e.type];
-    let spd = e.speed;
-    if (e.type === 'smiler' && loadout.gear === 'flashlight' && dist < 12) spd *= 0.55;
-    const stopDist = base.ranged ? 7.5 : base.range * 0.85;
-    if (dist > stopDist) {
-      pos.x += dx / dist * spd * dt;
-      pos.z += dz / dist * spd * dt;
-      // 簡單分離
-      for (const o of G.enemies) {
-        if (o === e || o.dead) continue;
-        const ox = pos.x - o.mesh.group.position.x,
-              oz = pos.z - o.mesh.group.position.z;
-        const od = Math.hypot(ox, oz);
-        if (od > 0.01 && od < 1.1) {
-          pos.x += ox / od * dt * 1.4; pos.z += oz / od * dt * 1.4;
-        }
-      }
-      collide(pos, e.radius);
-    }
-    e.atkCd -= dt;
-    if (base.ranged) {
-      if (dist < base.range && e.atkCd <= 0) {
-        e.atkCd = base.atkCd;
-        const from = pos.clone(); from.y = 2.0;
-        const dir = new THREE.Vector3(playerPos.x - from.x, 0.1, playerPos.z - from.z)
-          .normalize();
-        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10),
-          new THREE.MeshBasicMaterial({ color:0xbb88ff }));
-        orb.position.copy(from);
-        scene.add(orb);
-        G.projectiles.push({ mesh:orb, vel:dir.multiplyScalar(9), damage:e.damage, life:4 });
-        AudioSys.enemyShoot();
-      }
-    } else if (dist < base.range && e.atkCd <= 0) {
-      e.atkCd = base.atkCd;
-      damagePlayer(e.damage);
-    }
   }
-  // 敵人靠近：燈光閃爍 + 警告音
-  if (nearest < 7) {
-    if (Math.random() < dt * (8 - nearest)) flickerOverlay();
-    AudioSys.setHumLevel(0.02 + (7 - nearest) * 0.006);
-    if (nearest < 5 && G.warnCd <= 0) { AudioSys.warn(); G.warnCd = 3.5; }
+  if (nearestLocal < 7) {
+    if (Math.random() < dt * (8 - nearestLocal)) flickerOverlay();
+    AudioSys.setHumLevel(0.02 + (7 - nearestLocal) * 0.006);
+    if (nearestLocal < 5 && G.warnCd <= 0) { AudioSys.warn(); G.warnCd = 3.5; }
   } else AudioSys.setHumLevel(0.02);
 }
-function updatePickups(dt) {
-  for (let i = G.pickups.length - 1; i >= 0; i--) {
-    const p = G.pickups[i];
-    p.t += dt;
-    p.mesh.rotation.y += dt * 2.2;
-    p.mesh.position.y = Math.sin(p.t * 3) * 0.08;
-    const d = Math.hypot(p.mesh.position.x - playerPos.x,
-      p.mesh.position.z - playerPos.z);
-    if (d < 1.15) {
-      if (p.kind === 'almond') {
-        G.almond++;
-        showMessage('撿到杏仁水（共 ' + G.almond + ' 瓶，按 Q 飲用）');
-      } else {
-        for (const k in G.weapons)
-          G.weapons[k].reserve += Math.round(WEAPONS[k].mag * 1.5);
-        showMessage('撿到彈藥補給');
-      }
-      AudioSys.pickup();
-      scene.remove(p.mesh);
-      G.pickups.splice(i, 1);
-      updateHUD();
+function updateGuestEnemies(dt) {
+  // 客人端：插值房主同步的位置
+  for (let i = G.enemies.length - 1; i >= 0; i--) {
+    const e = G.enemies[i];
+    const pos = e.mesh.group.position;
+    if (e.dead) {
+      pos.y -= dt * 0.9;
+      e.mesh.group.rotation.x -= dt * 1.8;
+      if (pos.y < -2.4) { scene.remove(e.mesh.group); G.enemies.splice(i, 1); }
+      continue;
+    }
+    if (e.netX !== undefined) {
+      const k = Math.min(1, dt * 10);
+      pos.x += (e.netX - pos.x) * k;
+      pos.z += (e.netZ - pos.z) * k;
+      e.mesh.group.rotation.y = e.netYaw || 0;
+    }
+    e.walkT += dt * 4;
+    e.mesh.group.position.y = Math.abs(Math.sin(e.walkT)) * 0.07;
+    if (e.flash > 0) {
+      e.flash -= dt;
+      const k = Math.max(0, e.flash / 0.12);
+      e.mesh.parts.forEach(part => {
+        if (part.material.emissive) {
+          part.material.emissive.setRGB(k, k, k * 0.9);
+          part.material.emissiveIntensity = 0.85;
+        }
+      });
     }
   }
 }
+function updateItems(dt) {
+  for (const it of G.items) {
+    if (it.taken || !it.mesh) continue;
+    it.t += dt;
+    if (it.kind === 'shard') {
+      it.mesh.rotation.y += dt * 2.4;
+      it.mesh.position.y = Math.sin(it.t * 2.4) * 0.12;
+    } else if (it.kind === 'almond' || it.kind === 'ammo') {
+      it.mesh.rotation.y += dt * 1.6;
+      it.mesh.position.y = Math.sin(it.t * 3) * 0.06;
+    } else if (it.kind === 'anomaly') {
+      const n = Math.sin(G.time * 23 + it.id * 7) * Math.sin(G.time * 5.1 + it.id);
+      const on = n > -0.2;
+      if (it.light) it.light.intensity = on ? 14 : 1.5;
+      if (it.panel) it.panel.material.color.setHex(on ? 0xffd0d0 : 0x553333);
+      const d = Math.hypot(it.x - playerPos.x, it.z - playerPos.z);
+      if (d < 6 && Math.random() < dt * 0.7) AudioSys.anomaly();
+    }
+  }
+}
+/* 互動（E / 手機按鈕） */
+function nearestInteractable() {
+  let best = null, bestD = 2.6;
+  for (const it of G.items) {
+    if (it.taken || it.kind === 'anomaly' || it.kind === 'graffiti') continue;
+    const d = Math.hypot(it.x - playerPos.x, it.z - playerPos.z);
+    if (d < bestD) { bestD = d; best = it; }
+  }
+  // 倒地隊友
+  if (MP.active) {
+    for (const pl of MP.players) {
+      if (pl.slot === MP.mySlot || !pl.downed || pl.x === undefined) continue;
+      const d = Math.hypot(pl.x - playerPos.x, pl.z - playerPos.z);
+      if (d < 2.6 && d <= bestD + 0.5)
+        return { kind:'revive', slot:pl.slot, label:'扶起玩家' + pl.slot };
+    }
+  }
+  return best;
+}
+function updateInteractPrompt() {
+  const prompt = $('interact-prompt');
+  const touchBtn = $('btn-touch-interact');
+  if (G.state !== 'playing' || G.downed) {
+    prompt.classList.add('hidden'); touchBtn.classList.add('hidden');
+    G.interactTarget = null; return;
+  }
+  const it = nearestInteractable();
+  G.interactTarget = it;
+  if (!it) { prompt.classList.add('hidden'); touchBtn.classList.add('hidden'); return; }
+  let label = it.label;
+  if (it.kind === 'exit')
+    label = G.shards >= G.shardsNeed ? '出口門（碎片足夠）' : '出口門（需要 ' + G.shardsNeed + ' 枚碎片，目前 ' + G.shards + '）';
+  prompt.textContent = (IS_TOUCH ? '點「互動」：' : '按 E：') + label;
+  prompt.classList.remove('hidden');
+  if (IS_TOUCH) touchBtn.classList.remove('hidden');
+}
+function tryInteract() {
+  if (G.state !== 'playing' || G.downed) return;
+  const it = G.interactTarget || nearestInteractable();
+  if (!it) return;
+  if (it.kind === 'revive') {
+    if (MP.isHost) hostRevive(it.slot);
+    else mpSendToHost({ t:'reviveReq', slot:it.slot });
+    return;
+  }
+  if (MP.active && !MP.isHost) {
+    mpSendToHost({ t:'interactReq', id:it.id });
+    return;
+  }
+  hostInteract(it, MP.mySlot || 1);
+}
+function hostInteract(it, bySlot) {
+  if (!it || it.taken) return;
+  const byLocal = !MP.active || bySlot === MP.mySlot;
+  const give = msg => { if (byLocal) showMessage(msg); };
+  if (it.kind === 'exit') {
+    if (G.shards < G.shardsNeed) {
+      const msg = '門紋絲不動。還需要 ' + (G.shardsNeed - G.shards) + ' 枚記憶碎片。';
+      if (byLocal) showMessage(msg);
+      else mpSendToSlot(bySlot, { t:'msg', text:msg });
+      AudioSys.door();
+      return;
+    }
+    const desc = '你推開門，黃色燈光在身後熄滅。你記得自己是誰了。';
+    if (MP.active && MP.isHost)
+      mpBroadcast({ t:'win', desc, shards:G.shards, kills:G.kills,
+        elapsed:(performance.now() - G.startTime) / 1000 });
+    endGame(true, desc);
+    return;
+  }
+  if (it.kind === 'fakedoor') {
+    if (it.used) { give('門後只有牆。'); return; }
+    it.used = true;
+    AudioSys.door();
+    if (byLocal) { G.sanity = Math.max(0, G.sanity - 12); showMessage('門後只有牆。理智 -12'); }
+    else mpSendToSlot(bySlot, { t:'sanityHit', amount:12, text:'門後只有牆。理智 -12' });
+    if (MP.active && MP.isHost) mpBroadcast({ t:'itemUsed', id:it.id });
+    alertEnemies(it.x, it.z, 20);
+    updateHUD();
+    return;
+  }
+  if (it.kind === 'window') {
+    if (it.used) { give('窗外什麼都沒有。只有光。'); return; }
+    it.used = true;
+    AudioSys.anomaly();
+    if (Math.random() < 0.5) {
+      if (byLocal) { G.sanity = Math.min(100, G.sanity + 15); showMessage('窗外的光讓你想起清晨。理智 +15'); }
+      else mpSendToSlot(bySlot, { t:'sanityHit', amount:-15, text:'窗外的光讓你想起清晨。理智 +15' });
+    } else {
+      if (byLocal) { G.sanity = Math.max(0, G.sanity - 15); showMessage('窗外有東西看回來。理智 -15'); }
+      else mpSendToSlot(bySlot, { t:'sanityHit', amount:15, text:'窗外有東西看回來。理智 -15' });
+      alertEnemies(it.x, it.z, 22);
+    }
+    if (MP.active && MP.isHost) mpBroadcast({ t:'itemUsed', id:it.id });
+    updateHUD();
+    return;
+  }
+  if (it.kind === 'cabinet') {
+    if (it.used) { give('櫃子已經空了。'); return; }
+    it.used = true;
+    AudioSys.door();
+    const r = Math.random();
+    if (r < 0.45) {
+      if (byLocal) { G.almond++; give('櫃子裡有一瓶杏仁水！'); }
+      else mpSendToSlot(bySlot, { t:'give', kind:'almond', text:'櫃子裡有一瓶杏仁水！' });
+    } else if (r < 0.85) {
+      if (byLocal) { giveAmmo(); give('櫃子裡有彈藥補給！'); }
+      else mpSendToSlot(bySlot, { t:'give', kind:'ammo', text:'櫃子裡有彈藥補給！' });
+    } else {
+      if (byLocal) { G.sanity = Math.max(0, G.sanity - 10); give('櫃子裡只有一面鏡子。理智 -10'); }
+      else mpSendToSlot(bySlot, { t:'sanityHit', amount:10, text:'櫃子裡只有一面鏡子。理智 -10' });
+    }
+    if (MP.active && MP.isHost) mpBroadcast({ t:'itemUsed', id:it.id });
+    updateHUD();
+    return;
+  }
+  // 拾取類：shard / almond / ammo
+  it.taken = true;
+  if (it.mesh) it.mesh.visible = false;
+  if (it.kind === 'shard') {
+    G.shards++;
+    AudioSys.shard();
+    if (byLocal) showMemory();
+    else mpSendToSlot(bySlot, { t:'shardGot', shards:G.shards });
+    if (MP.active && MP.isHost)
+      mpBroadcast({ t:'itemTaken', id:it.id, shards:G.shards });
+    if (G.shards === G.shardsNeed) showMessage('碎片足夠了——找到出口門！');
+  } else if (it.kind === 'almond') {
+    if (byLocal) { G.almond++; give('撿到杏仁水（共 ' + G.almond + ' 瓶，按 Q 飲用）'); }
+    else mpSendToSlot(bySlot, { t:'give', kind:'almond', text:'撿到杏仁水（按 Q 飲用）' });
+    AudioSys.pickup();
+    if (MP.active && MP.isHost) mpBroadcast({ t:'itemTaken', id:it.id });
+  } else if (it.kind === 'ammo') {
+    if (byLocal) { giveAmmo(); give('撿到彈藥補給'); }
+    else mpSendToSlot(bySlot, { t:'give', kind:'ammo', text:'撿到彈藥補給' });
+    AudioSys.pickup();
+    if (MP.active && MP.isHost) mpBroadcast({ t:'itemTaken', id:it.id });
+  }
+  updateHUD();
+}
+function giveAmmo() {
+  for (const k in G.weapons)
+    G.weapons[k].reserve += Math.round(WEAPONS[k].mag * 1.5);
+}
+function hostRevive(slot) {
+  if (slot === (MP.mySlot || 1)) {
+    if (!G.downed) return;
+    G.downed = false; G.hp = 50; G.sanity = Math.max(G.sanity, 40);
+    showMessage('隊友把你扶起來了！');
+    updateHUD();
+  } else {
+    const pl = MP.players.find(p => p.slot === slot);
+    if (pl) { pl.downed = false; pl.hp = 50; }
+    mpSendToSlot(slot, { t:'revived' });
+    showMessage('你扶起了玩家' + slot);
+  }
+  if (MP.active && MP.isHost) mpBroadcast({ t:'revivedSlot', slot });
+  AudioSys.pickup();
+}
 function updateProjectiles(dt) {
+  const players = isHostOrSingle() ? allPlayerPositions() : null;
   for (let i = G.projectiles.length - 1; i >= 0; i--) {
     const p = G.projectiles[i];
     p.life -= dt;
@@ -1009,28 +1529,39 @@ function updateProjectiles(dt) {
     const pos = p.mesh.position;
     const hitWall = wallBoxes.some(b =>
       pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ);
-    const hitPlayer = Math.hypot(pos.x - playerPos.x, pos.z - playerPos.z) < 0.55
-      && pos.y > 0.4 && pos.y < 2.1;
-    if (hitPlayer) damagePlayer(p.damage);
-    if (hitWall || hitPlayer || p.life <= 0) {
+    let hit = false;
+    if (players) {
+      for (const pl of players) {
+        if (pl.downed) continue;
+        if (Math.hypot(pos.x - pl.x, pos.z - pl.z) < 0.55 && pos.y > 0.4 && pos.y < 2.1) {
+          hit = true;
+          if (pl.local) damagePlayer(p.damage, 6);
+          else mpSendToSlot(pl.slot, { t:'damage', amount:p.damage, sanity:6 });
+          break;
+        }
+      }
+    }
+    if (hitWall || hit || p.life <= 0) {
       scene.remove(p.mesh); G.projectiles.splice(i, 1);
     }
   }
 }
 
 /* ---------------- 畫面切換 ---------------- */
-const SCREENS = ['screen-menu', 'screen-equip', 'screen-settings',
-  'screen-pause', 'screen-death'];
+const SCREENS = ['screen-menu', 'screen-mode', 'screen-multi', 'screen-lobby',
+  'screen-equip', 'screen-settings', 'screen-pause', 'screen-death'];
 function showScreen(id) {
   SCREENS.forEach(s => $(s).classList.toggle('hidden', s !== id));
 }
 function toMenu() {
+  mpCleanup();
   G.state = 'menu';
   G.firing = false;
   if (document.pointerLockElement) document.exitPointerLock();
   $('hud').classList.add('hidden');
   $('touch-controls').classList.add('hidden');
   $('damage-flash').style.opacity = 0;
+  $('sanity-overlay').style.opacity = 0;
   renderMenuLoadout();
   showScreen('screen-menu');
   AudioSys.setHumLevel(0.01);
@@ -1039,6 +1570,7 @@ function pauseGame() {
   if (G.state !== 'playing') return;
   G.state = 'paused';
   G.firing = false;
+  G.keys = {}; G.joyX = 0; G.joyY = 0;
   showScreen('screen-pause');
 }
 function resumeGame() {
@@ -1154,6 +1686,7 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'Digit1') switchWeapon(loadout.weapon);
   else if (e.code === 'Digit2') switchWeapon('pistol');
   else if (e.code === 'KeyQ') drinkAlmond();
+  else if (e.code === 'KeyE' && !e.repeat) tryInteract();
   else if (e.code === 'KeyP') pauseGame();
 });
 document.addEventListener('keyup', e => { G.keys[e.code] = false; });
@@ -1222,10 +1755,32 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   hold('btn-touch-almond', () => drinkAlmond());
   hold('btn-touch-pause', () => pauseGame());
   hold('btn-touch-jump', () => tryJump());
+  hold('btn-touch-interact', () => tryInteract());
 })();
 
 /* ---------------- 按鈕 ---------------- */
-$('btn-start').onclick = () => { AudioSys.init(); startGame(); };
+$('btn-start').onclick = () => {
+  AudioSys.init();
+  G.state = 'mode';
+  const multiOk = typeof Peer !== 'undefined';
+  $('btn-multi').disabled = !multiOk;
+  $('multi-unavailable').textContent = multiOk ? '' :
+    '多人連線元件載入失敗，多人模式暫時無法使用（單人可正常遊玩）。';
+  showScreen('screen-mode');
+};
+$('btn-single').onclick = () => { AudioSys.init(); mpCleanup(); startGame(); };
+$('btn-multi').onclick = () => {
+  $('multi-error').textContent = '';
+  G.state = 'multi'; showScreen('screen-multi');
+};
+$('btn-multi-back').onclick = () => { G.state = 'mode'; showScreen('screen-mode'); };
+$('btn-create-room').onclick = () => { AudioSys.init(); mpCreateRoom(); };
+$('btn-join-room').onclick = () => { AudioSys.init(); mpJoinRoom($('input-room-code').value); };
+$('input-room-code').addEventListener('keydown', e => {
+  if (e.key === 'Enter') mpJoinRoom($('input-room-code').value);
+});
+$('btn-lobby-start').onclick = () => mpHostStart();
+$('btn-lobby-leave').onclick = () => { mpCleanup(); G.state = 'multi'; showScreen('screen-multi'); };
 $('btn-equip').onclick = () => { G.state = 'equip'; renderEquip(); showScreen('screen-equip'); };
 $('btn-settings').onclick = () => {
   G.settingsFrom = 'menu'; G.state = 'settings'; renderSettings(); showScreen('screen-settings');
@@ -1240,11 +1795,383 @@ $('btn-pause-settings').onclick = () => {
   G.settingsFrom = 'pause'; G.state = 'settings'; renderSettings(); showScreen('screen-settings');
 };
 $('btn-quit-menu').onclick = toMenu;
-$('btn-restart').onclick = () => { AudioSys.init(); startGame(); };
+$('btn-restart').onclick = () => { AudioSys.init(); if (MP.active) toMenu(); else startGame(); };
 $('btn-death-menu').onclick = toMenu;
 
+
+/* ---------------- 多人模式（PeerJS 免費公共 broker，WebRTC P2P） ---------------- */
+const MP = {
+  active:false, isHost:false, peer:null, code:'', mySlot:1,
+  players:[],        // {slot, conn(host端), x,z,yaw,hp,sanity,downed}
+  hostConn:null,     // 客人端連房主的連線
+  started:false
+};
+let mpStateT = 0, mpSnapshotT = 0;
+const PEER_PREFIX = 'brl0-room-';
+const PLAYER_COLORS = [0x4a90d9, 0xd94a4a, 0x4ad97a, 0xd9b84a];
+function isHostOrSingle() { return !MP.active || MP.isHost; }
+function mpError(text) {
+  $('multi-error').textContent = text;
+  G.state = 'multi'; showScreen('screen-multi');
+}
+function makeRoomCode() {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[(Math.random() * chars.length) | 0];
+  return code;
+}
+function mpCleanup() {
+  if (MP.peer) { try { MP.peer.destroy(); } catch (e) {} }
+  MP.active = false; MP.isHost = false; MP.peer = null; MP.code = '';
+  MP.players = []; MP.hostConn = null; MP.started = false; MP.mySlot = 1;
+  clearRemotePlayers();
+}
+function mpCreateRoom() {
+  if (typeof Peer === 'undefined') { mpError('多人連線元件載入失敗，請檢查網路後再試。'); return; }
+  mpCleanup();
+  MP.code = makeRoomCode();
+  MP.isHost = true; MP.mySlot = 1;
+  MP.players = [{ slot:1, hp:100, sanity:100, downed:false }];
+  $('lobby-status').textContent = '建立房間中…';
+  $('room-code-display').textContent = MP.code;
+  $('btn-lobby-start').classList.add('hidden');
+  renderLobby();
+  G.state = 'lobby'; showScreen('screen-lobby');
+  MP.peer = new Peer(PEER_PREFIX + MP.code);
+  MP.peer.on('open', () => {
+    MP.active = true;
+    $('btn-lobby-start').classList.remove('hidden');
+    $('lobby-status').textContent = '房間已建立，等待朋友加入（也可以直接開始）。';
+    renderLobby();
+  });
+  MP.peer.on('connection', conn => {
+    if (MP.players.length >= 4 || MP.started) {
+      conn.on('open', () => { conn.send({ t:'full' }); setTimeout(() => conn.close(), 300); });
+      return;
+    }
+    const slot = MP.players.length + 1;
+    const pl = { slot, conn, hp:100, sanity:100, downed:false };
+    MP.players.push(pl);
+    conn.on('open', () => {
+      conn.send({ t:'welcome', slot, code:MP.code });
+      mpBroadcastLobby();
+      renderLobby();
+    });
+    conn.on('data', data => mpHostOnData(pl, data));
+    conn.on('close', () => mpHostPlayerLeft(pl));
+    conn.on('error', () => mpHostPlayerLeft(pl));
+  });
+  MP.peer.on('error', err => {
+    if (err.type === 'unavailable-id') { mpCreateRoom(); return; }  // 代碼碰撞，換一組
+    mpCleanup();
+    mpError('建立房間失敗（' + err.type + '），請檢查網路後再試。');
+  });
+}
+function mpJoinRoom(rawCode) {
+  if (typeof Peer === 'undefined') { mpError('多人連線元件載入失敗，請檢查網路後再試。'); return; }
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (code.length !== 6) { mpError('請輸入 6 碼房間代碼。'); return; }
+  mpCleanup();
+  MP.code = code; MP.isHost = false;
+  $('room-code-display').textContent = code;
+  $('btn-lobby-start').classList.add('hidden');
+  $('lobby-status').textContent = '連線中…';
+  $('lobby-players').innerHTML = '';
+  G.state = 'lobby'; showScreen('screen-lobby');
+  MP.peer = new Peer();
+  let settled = false;
+  const fail = text => { if (!settled) { settled = true; mpCleanup(); mpError(text); } };
+  setTimeout(() => fail('連線逾時：找不到這個房間，請確認代碼與房主是否還在。'), 15000);
+  MP.peer.on('open', () => {
+    const conn = MP.peer.connect(PEER_PREFIX + code, { reliable:true });
+    MP.hostConn = conn;
+    conn.on('open', () => { settled = true; MP.active = true; });
+    conn.on('data', data => mpGuestOnData(data));
+    conn.on('close', () => {
+      if (MP.started) { endGame(false, '房主離開了房間，探索結束。'); mpCleanup(); }
+      else if (G.state === 'lobby') { mpCleanup(); mpError('與房主的連線中斷。'); }
+    });
+    conn.on('error', () => fail('連線失敗，請確認代碼是否正確。'));
+  });
+  MP.peer.on('error', err => {
+    if (err.type === 'peer-unavailable') fail('找不到這個房間代碼，請確認房主已創房間且代碼正確。');
+    else fail('連線失敗（' + err.type + '），請檢查網路後再試。');
+  });
+}
+function renderLobby() {
+  $('lobby-players').innerHTML = MP.players.map(pl =>
+    '<div class="lobby-player">玩家' + pl.slot +
+    (pl.slot === 1 ? '（房主）' : '') +
+    (pl.slot === MP.mySlot ? ' · 你' : '') + '</div>').join('');
+  if (MP.isHost)
+    $('lobby-status').textContent = MP.players.length > 1
+      ? '已加入 ' + MP.players.length + ' 人，準備好就開始探索。'
+      : '等待朋友加入（也可以直接開始）。';
+}
+function mpBroadcastLobby() {
+  const list = MP.players.map(pl => ({ slot:pl.slot }));
+  mpBroadcast({ t:'lobby', players:list });
+}
+function mpBroadcast(data) {
+  if (!MP.active || !MP.isHost) return;
+  for (const pl of MP.players)
+    if (pl.conn && pl.conn.open) { try { pl.conn.send(data); } catch (e) {} }
+}
+function mpSendToSlot(slot, data) {
+  if (!MP.active || !MP.isHost) return;
+  const pl = MP.players.find(p => p.slot === slot);
+  if (pl && pl.conn && pl.conn.open) { try { pl.conn.send(data); } catch (e) {} }
+}
+function mpSendToHost(data) {
+  if (MP.hostConn && MP.hostConn.open) { try { MP.hostConn.send(data); } catch (e) {} }
+}
+function mpHostStart() {
+  if (!MP.isHost) return;
+  MP.started = true;
+  const seed = (Math.random() * 1e9) | 0;
+  mpBroadcast({ t:'start', seed, players:MP.players.map(pl => ({ slot:pl.slot })) });
+  startGame(seed);
+  // 隊友出生在附近
+  MP.players.forEach(pl => { pl.hp = 100; pl.sanity = 100; pl.downed = false; });
+}
+function mpHostPlayerLeft(pl) {
+  const idx = MP.players.indexOf(pl);
+  if (idx < 0) return;
+  MP.players.splice(idx, 1);
+  removeRemotePlayer(pl.slot);
+  if (MP.started) {
+    showMessage('玩家' + pl.slot + ' 離開了房間');
+    mpBroadcast({ t:'playerLeft', slot:pl.slot });
+  } else {
+    mpBroadcastLobby();
+    renderLobby();
+  }
+}
+function mpHostOnData(pl, data) {
+  if (!data || !data.t) return;
+  if (data.t === 'state') {
+    pl.x = data.x; pl.z = data.z; pl.yaw = data.yaw;
+    pl.hp = data.hp; pl.sanity = data.sanity; pl.downed = data.downed;
+    ensureRemotePlayer(pl.slot);
+    renderTeammates();
+  } else if (data.t === 'shoot') {
+    // 房主判定客人射擊
+    const w = WEAPONS[data.weapon] || WEAPONS.pistol;
+    const origin = new THREE.Vector3(data.ox, data.oy, data.oz);
+    alertEnemies(data.ox, data.oz, 26);
+    for (let i = 0; i < w.pellets; i++) {
+      const dir = new THREE.Vector3(data.dx + rand(-w.spread, w.spread),
+        data.dy + rand(-w.spread, w.spread), data.dz).normalize();
+      shootRay(origin, dir, w.damage);
+    }
+  } else if (data.t === 'interactReq') {
+    const it = G.items[data.id];
+    if (it && pl.x !== undefined &&
+        Math.hypot(it.x - pl.x, it.z - pl.z) < 4.5) hostInteract(it, pl.slot);
+  } else if (data.t === 'reviveReq') {
+    const target = data.slot === 1
+      ? { x:playerPos.x, z:playerPos.z, downed:G.downed }
+      : MP.players.find(p => p.slot === data.slot);
+    if (target && target.downed && pl.x !== undefined &&
+        Math.hypot(target.x - pl.x, target.z - pl.z) < 4) hostRevive(data.slot);
+  }
+}
+function mpGuestOnData(data) {
+  if (!data || !data.t) return;
+  if (data.t === 'welcome') {
+    MP.mySlot = data.slot;
+    $('lobby-status').textContent = '已加入房間，你是玩家' + data.slot + '，等待房主開始…';
+  } else if (data.t === 'full') {
+    mpCleanup(); mpError('房間已滿（最多 4 人）或遊戲已經開始。');
+  } else if (data.t === 'lobby') {
+    MP.players = data.players.map(pl => ({ slot:pl.slot, hp:100, sanity:100, downed:false }));
+    renderLobby();
+    $('lobby-status').textContent = '已加入房間，你是玩家' + MP.mySlot + '，等待房主開始…';
+  } else if (data.t === 'start') {
+    MP.started = true;
+    MP.players = data.players.map(pl => ({ slot:pl.slot, hp:100, sanity:100, downed:false }));
+    startGame(data.seed);
+    // 出生點錯開，避免重疊
+    playerPos.x += (MP.mySlot - 1) * 1.6;
+    playerPos.z += (MP.mySlot - 1) * 1.6;
+  } else if (data.t === 'snapshot') {
+    G.shards = data.shards; G.kills = data.kills;
+    for (const sp of data.players) {
+      let pl = MP.players.find(p => p.slot === sp.slot);
+      if (!pl) { pl = { slot:sp.slot }; MP.players.push(pl); }
+      Object.assign(pl, sp);
+      if (sp.slot !== MP.mySlot) ensureRemotePlayer(sp.slot);
+    }
+    // 敵人同步
+    const seen = new Set();
+    for (const se of data.enemies) {
+      seen.add(se.id);
+      let e = G.enemies.find(en => en.id === se.id);
+      if (!e) {
+        e = spawnEnemyAt(se.x, se.z, se.type);
+        e.id = se.id;
+      }
+      e.netX = se.x; e.netZ = se.z; e.netYaw = se.yaw;
+      if (se.flash) e.flash = 0.12;
+    }
+    for (const e of G.enemies)
+      if (!e.dead && !seen.has(e.id)) { e.dead = true; }
+    updateHUD();
+  } else if (data.t === 'damage') {
+    damagePlayer(data.amount, data.sanity);
+  } else if (data.t === 'sanityHit') {
+    G.sanity = clamp(G.sanity - data.amount, 0, 100);
+    if (data.text) showMessage(data.text);
+    if (G.sanity <= 0) onPlayerDown();
+    updateHUD();
+  } else if (data.t === 'give') {
+    if (data.kind === 'almond') G.almond++;
+    else if (data.kind === 'ammo') giveAmmo();
+    if (data.text) showMessage(data.text);
+    AudioSys.pickup();
+    updateHUD();
+  } else if (data.t === 'shardGot') {
+    G.shards = data.shards;
+    AudioSys.shard();
+    showMemory();
+    updateHUD();
+  } else if (data.t === 'itemTaken') {
+    const it = G.items[data.id];
+    if (it) { it.taken = true; if (it.mesh) it.mesh.visible = false; }
+    if (data.shards !== undefined) G.shards = data.shards;
+    updateHUD();
+  } else if (data.t === 'itemUsed') {
+    const it = G.items[data.id];
+    if (it) it.used = true;
+  } else if (data.t === 'drop') {
+    // 房主掉落物：客人端補建（id 對齊房主）
+    while (G.items.length < data.id) G.items.push({ id:G.items.length, kind:'none', taken:true });
+    const g = new THREE.Group();
+    if (data.kind === 'shard') {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22),
+        new THREE.MeshStandardMaterial({ color:0xbfe0ff, emissive:0x6ab0ff, emissiveIntensity:1.6 }));
+      shard.position.y = 1.1; shard.scale.y = 1.9; g.add(shard);
+    } else if (data.kind === 'almond') {
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 12),
+        new THREE.MeshStandardMaterial({ color:0xf5ead0, emissive:0x8a6d2a, emissiveIntensity:0.55 }));
+      bottle.position.y = 0.55; g.add(bottle);
+    } else {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.36),
+        new THREE.MeshStandardMaterial({ color:0x556b2f, emissive:0x2a3d12, emissiveIntensity:0.6 }));
+      box.position.y = 0.35; g.add(box);
+    }
+    const it = addItem(data.kind, data.x, data.z, g,
+      data.kind === 'shard' ? '記憶碎片' : data.kind === 'almond' ? '杏仁水' : '彈藥箱');
+    it.id = data.id;
+  } else if (data.t === 'enemyDead') {
+    const e = G.enemies.find(en => en.id === data.id);
+    if (e && !e.dead) {
+      e.dead = true;
+      const kp = e.mesh.group.position.clone(); kp.y = 1.3;
+      spawnParticles(kp, 0x111114, 42, 4.2, 0.8);
+      spawnParticles(kp, 0xf7dc6f, 18, 3.0, 0.6);
+      AudioSys.kill();
+    }
+    if (data.kills !== undefined) G.kills = data.kills;
+  } else if (data.t === 'orb') {
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10),
+      new THREE.MeshBasicMaterial({ color:0xbb88ff }));
+    orb.position.set(data.x, data.y, data.z);
+    scene.add(orb);
+    G.projectiles.push({ mesh:orb, vel:new THREE.Vector3(data.vx, data.vy, data.vz),
+      damage:data.damage, life:4, visualOnly:true });
+    AudioSys.enemyShoot();
+  } else if (data.t === 'msg') {
+    showMessage(data.text);
+  } else if (data.t === 'revived') {
+    G.downed = false; G.hp = 50; G.sanity = Math.max(G.sanity, 40);
+    showMessage('隊友把你扶起來了！');
+    updateHUD();
+  } else if (data.t === 'revivedSlot') {
+    const pl = MP.players.find(p => p.slot === data.slot);
+    if (pl) { pl.downed = false; pl.hp = 50; }
+    renderTeammates();
+  } else if (data.t === 'playerLeft') {
+    MP.players = MP.players.filter(p => p.slot !== data.slot);
+    removeRemotePlayer(data.slot);
+    showMessage('玩家' + data.slot + ' 離開了房間');
+    renderTeammates();
+  } else if (data.t === 'win') {
+    G.shards = data.shards; G.kills = data.kills;
+    G.startTime = performance.now() - data.elapsed * 1000;
+    endGame(true, data.desc);
+  } else if (data.t === 'lose') {
+    endGame(false, data.desc);
+  }
+}
+function mpSendState(force) {
+  if (!MP.active) return;
+  const data = { t:'state', x:playerPos.x, z:playerPos.z, yaw:G.yaw,
+    hp:G.hp, sanity:G.sanity, downed:G.downed };
+  if (MP.isHost) {
+    const me = MP.players.find(p => p.slot === MP.mySlot);
+    if (me) Object.assign(me, data);
+  } else mpSendToHost(data);
+}
+function mpSendSnapshot() {
+  if (!MP.active || !MP.isHost) return;
+  mpSendState();
+  mpBroadcast({
+    t:'snapshot', shards:G.shards, kills:G.kills,
+    players:MP.players.map(pl => ({ slot:pl.slot, x:pl.x, z:pl.z, yaw:pl.yaw,
+      hp:pl.hp, sanity:pl.sanity, downed:pl.downed })),
+    enemies:G.enemies.filter(e => !e.dead).map(e => ({
+      id:e.id, type:e.type, x:e.mesh.group.position.x, z:e.mesh.group.position.z,
+      yaw:e.mesh.group.rotation.y, flash:e.flash > 0 }))
+  });
+}
+/* 遠端玩家模型 */
+const remoteMeshes = {};
+function ensureRemotePlayer(slot) {
+  if (slot === MP.mySlot || remoteMeshes[slot]) return;
+  const g = new THREE.Group();
+  const color = PLAYER_COLORS[(slot - 1) % PLAYER_COLORS.length];
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 1.15, 10),
+    new THREE.MeshStandardMaterial({ color, roughness:0.7 }));
+  body.position.y = 0.95; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10),
+    new THREE.MeshStandardMaterial({ color:0xe8c8a0, roughness:0.8 }));
+  head.position.y = 1.78; g.add(head);
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.62),
+    new THREE.MeshStandardMaterial({ color:0x2b2b30, roughness:0.5, metalness:0.5 }));
+  gun.position.set(0.28, 1.35, 0.35); g.add(gun);
+  const label = textSprite('玩家' + slot, '#ffffff', 1.15);
+  label.position.y = 2.35; g.add(label);
+  scene.add(g);
+  remoteMeshes[slot] = g;
+}
+function removeRemotePlayer(slot) {
+  if (remoteMeshes[slot]) { scene.remove(remoteMeshes[slot]); delete remoteMeshes[slot]; }
+}
+function clearRemotePlayers() {
+  for (const slot in remoteMeshes) removeRemotePlayer(slot);
+}
+function updateRemotePlayers(dt) {
+  for (const pl of MP.players) {
+    if (pl.slot === MP.mySlot || pl.x === undefined) continue;
+    ensureRemotePlayer(pl.slot);
+    const g = remoteMeshes[pl.slot];
+    if (!g) continue;
+    const k = Math.min(1, dt * 10);
+    g.position.x += (pl.x - g.position.x) * k;
+    g.position.z += (pl.z - g.position.z) * k;
+    g.position.y = pl.downed ? -0.85 : 0;
+    g.rotation.y = (pl.yaw || 0) + Math.PI;
+    g.rotation.x = pl.downed ? -Math.PI / 2.4 : 0;
+    // 標籤永遠面向自己
+    const label = g.children[g.children.length - 1];
+    if (label) label.lookAt(camera.position.x - g.position.x, 2.35,
+      camera.position.z - g.position.z);
+  }
+}
+
 /* ---------------- 初始化 ---------------- */
-generateMaze();
+generateMaze(20261216);
 buildGun(loadout.weapon);
 gunGroup.visible = false;
 applyQuality();
