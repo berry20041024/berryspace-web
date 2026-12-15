@@ -850,7 +850,8 @@ const G = {
   keys:{}, firing:false, joyX:0, joyY:0, sprintTouch:false,
   warnCd:0, msgTimer:0, time:0, downed:false,
   exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0,
-  seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, mapView:24, portalCd:0, guideT:0
+  seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, mapView:24, portalCd:0, guideT:0,
+  mapCx:0, mapCy:0, mapFollow:true, mapUnlocking:false   // 地圖視野中心（格）/ 是否跟隨玩家 / 開圖解除滑鼠鎖定中
 };
 function levelCfg() { return LEVELS[G.levelId] || LEVELS['0']; }
 function levelNeed() { return levelCfg().need + G.cycle; }
@@ -996,26 +997,59 @@ function spawnYaw() {
   return open.length ? open[0] : Math.PI * 0.75;
 }
 /* 地圖迷霧：M 開關，只畫自己走過的格子；每人獨立、不同步；開圖不暫停 */
+function mapPlayerCell() {   // 玩家位置換算成地圖格座標（小數，箭頭平滑）
+  const half = GRID * CELL / 2;
+  return [(playerPos.x + half) / CELL, (playerPos.z + half) / CELL];
+}
+function clampMapCenter() {  // 視野夾在地圖邊界內（88×88），拖曳不能拖出界外
+  const VIEW = G.mapView || 24, lo = VIEW / 2, hi = GRID - VIEW / 2;
+  G.mapCx = clamp(G.mapCx, lo, Math.max(lo, hi));
+  G.mapCy = clamp(G.mapCy, lo, Math.max(lo, hi));
+}
+function centerMapOnPlayer() {
+  const [cx, cy] = mapPlayerCell();
+  G.mapCx = cx; G.mapCy = cy; G.mapFollow = true;
+  clampMapCenter();
+  updateMapCenterBtn();
+}
+function updateMapCenterBtn() {
+  const b = $('btn-map-center');
+  if (b) b.classList.toggle('away', !G.mapFollow);   // 拖離玩家後按鈕亮起提示
+}
 function toggleMap() {
   if (G.state !== 'playing') return;
   G.mapOpen = !G.mapOpen;
   $('map-overlay').classList.toggle('hidden', !G.mapOpen);
-  if (G.mapOpen) drawMap();
+  if (G.mapOpen) {
+    centerMapOnPlayer();   // 每次開圖先回到玩家位置，之後可拖曳看其他已探索區
+    drawMap();
+    // 電腦版：解除滑鼠鎖定才能拖曳地圖（旗標避免 pointerlockchange 誤關地圖/暫停）
+    if (!IS_TOUCH && document.pointerLockElement === canvas) {
+      G.mapUnlocking = true;
+      document.exitPointerLock();
+    }
+  } else if (!IS_TOUCH && G.state === 'playing' && !document.pointerLockElement) {
+    lockPointer();   // 關圖把滑鼠鎖回去繼續玩
+  }
 }
-function closeMap() {
+function closeMap(relock) {
+  if (!G.mapOpen) return;
   G.mapOpen = false;
   const o = $('map-overlay');
   if (o) o.classList.add('hidden');
+  // 只有玩家主動關圖（M/Esc）才把滑鼠鎖回去；暫停/回主選單/結算/換層不鎖
+  if (relock && !IS_TOUCH && G.state === 'playing' && !document.pointerLockElement) lockPointer();
 }
 function drawMap() {
   const cv = $('map-canvas');
   if (!cv || !mazeWalls) return;
   const ctx = cv.getContext('2d');
   const W = cv.width;
-  const VIEW = G.mapView || 24;          // 以玩家為中心：24×24 近看（點地圖切換 44 遠看）
+  const VIEW = G.mapView || 24;          // 24×24 近看（點地圖切換 44 遠看），可拖曳平移
   const cell = W / VIEW;
-  const [pcx, pcy] = cellOf(playerPos.x, playerPos.z);
-  const ox = pcx - VIEW / 2, oy = pcy - VIEW / 2;   // 視窗左上角（格）
+  if (G.mapFollow) { const [cx, cy] = mapPlayerCell(); G.mapCx = cx; G.mapCy = cy; }
+  clampMapCenter();
+  const ox = G.mapCx - VIEW / 2, oy = G.mapCy - VIEW / 2;   // 視窗左上角（格）
   const X = cx => (cx - ox) * cell, Y = cy => (cy - oy) * cell;
   ctx.fillStyle = '#0a0906'; ctx.fillRect(0, 0, W, W);
   const cfg = levelCfg();
@@ -1079,7 +1113,7 @@ function drawMap() {
   ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.restore();
   $('map-title').textContent = cfg.name + ' · ' + cfg.sub + '（只顯示你走過的地方）';
-  $('map-hint').textContent = 'M / Esc 關閉 · 點地圖切換近看(24格)/遠看(44格) · 目前' +
+  $('map-hint').textContent = 'M / Esc 關閉 · 拖曳平移 · 點地圖切換近看(24格)/遠看(44格) · 目前' +
     (VIEW <= 24 ? '近看' : '遠看');
 }
 function showBanner(text) {
@@ -2545,7 +2579,8 @@ function bindSettings() {
 /* ---------------- 輸入 ---------------- */
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && G.state === 'playing' && !IS_TOUCH) {
-    if (G.mapOpen) { closeMap(); return; }   // Esc 先關地圖，不暫停（點畫面重新鎖定）
+    if (G.mapUnlocking) { G.mapUnlocking = false; return; }   // 開圖拖曳用，不關圖不暫停
+    if (G.mapOpen) { closeMap(true); return; }   // Esc 先關地圖，不暫停（點畫面重新鎖定）
     pauseGame();
   }
 });
@@ -2568,7 +2603,7 @@ canvas.addEventListener('click', () => {
 document.addEventListener('mousedown', e => {
   AudioSys.init(); AudioSys.startHum();
   // 只有 Pointer Lock 下的左鍵才開火；拖曳轉視角（未鎖定/觸控拖曳）不會誤射
-  if (G.state === 'playing' && e.button === 0 && !IS_TOUCH &&
+  if (G.state === 'playing' && !G.mapOpen && e.button === 0 && !IS_TOUCH &&
       document.pointerLockElement === canvas) {
     G.firing = true; G.firedOnce = false;
   }
@@ -2577,7 +2612,7 @@ document.addEventListener('mouseup', e => {
   if (e.button === 0) G.firing = false;
 });
 document.addEventListener('wheel', () => {
-  if (G.state !== 'playing') return;
+  if (G.state !== 'playing' || G.mapOpen) return;
   switchWeapon(G.current === loadout.weapon ? 'pistol' : loadout.weapon);
 });
 function tryJump() {
@@ -2590,7 +2625,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space') e.preventDefault();
   G.keys[e.code] = true;
   if (e.code === 'KeyM' && !e.repeat && G.state === 'playing') { toggleMap(); return; }
-  if (e.code === 'Escape' && G.mapOpen) { closeMap(); return; }
+  if (e.code === 'Escape' && G.mapOpen) { closeMap(true); return; }
   if (G.state !== 'playing') return;
   if (e.code === 'Space' && !e.repeat) tryJump();
   if (e.code === 'KeyR') startReload();
@@ -2613,7 +2648,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   }, { passive:false });
   document.addEventListener('touchstart', e => {
     AudioSys.init(); AudioSys.startHum();
-    if (G.state !== 'playing') return;
+    if (G.state !== 'playing' || G.mapOpen) return;   // 開地圖時拖曳是平移地圖，不轉視角
     for (const t of e.changedTouches) {
       if (t.clientX > innerWidth * 0.42 && lookId === null &&
           !(t.target instanceof HTMLButtonElement)) {
@@ -2670,11 +2705,51 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   hold('btn-touch-map', () => toggleMap());
 })();
 
-/* 點地圖切換近看/遠看 */
-$('map-canvas').addEventListener('click', () => {
-  G.mapView = (G.mapView || 24) <= 24 ? 44 : 24;
-  if (G.mapOpen) drawMap();
-});
+/* 地圖拖曳平移（滑鼠/手指）＋點地圖切換近看/遠看＋回到玩家位置按鈕 */
+(function initMapDrag() {
+  const cv = $('map-canvas');
+  let drag = null;   // { id, x, y, moved }
+  cv.addEventListener('pointerdown', e => {
+    if (!G.mapOpen) return;
+    drag = { id:e.pointerId, x:e.clientX, y:e.clientY, moved:0 };
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id || !G.mapOpen) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.moved <= 6) return;   // 小移動先不平移，留給點擊判定
+    const rect = cv.getBoundingClientRect();
+    const cellsPerPx = (G.mapView || 24) / Math.max(1, rect.width);
+    G.mapCx -= dx * cellsPerPx;    // 抓著地圖拖：往右拖看到左邊已探索區
+    G.mapCy -= dy * cellsPerPx;
+    G.mapFollow = false;
+    clampMapCenter();              // 夾在 88×88 邊界內；未探索區仍全黑迷霧
+    updateMapCenterBtn();
+    drawMap();
+    e.preventDefault();
+  });
+  const endDrag = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const wasClick = drag.moved <= 6;   // 拖曳距離小才算點擊：切換近看/遠看
+    drag = null;
+    if (wasClick && G.mapOpen) {
+      G.mapView = (G.mapView || 24) <= 24 ? 44 : 24;
+      clampMapCenter();
+      drawMap();
+    }
+  };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  $('btn-map-center').addEventListener('click', e => {
+    e.stopPropagation();
+    if (!G.mapOpen) return;
+    centerMapOnPlayer();
+    drawMap();
+  });
+})();
 
 /* ---------------- 按鈕 ---------------- */
 $('btn-start').onclick = () => {

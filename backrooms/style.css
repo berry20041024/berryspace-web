@@ -224,7 +224,15 @@ html,body { width:100%; height:100%; overflow:hidden; background:#1a1503;
   text-align:center; white-space:normal; word-break:break-word; overflow-wrap:anywhere; }
 #map-canvas { width:min(94vw,68vh); height:min(94vw,68vh); pointer-events:auto;
   border:2px solid rgba(247,220,111,.55); border-radius:8px;
-  box-shadow:0 10px 44px rgba(0,0,0,.8); background:#0a0906; }
+  box-shadow:0 10px 44px rgba(0,0,0,.8); background:#0a0906;
+  touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; }
+#map-canvas:active { cursor:grabbing; }
+#btn-map-center { pointer-events:auto; font-family:inherit; font-weight:700;
+  font-size:15px; padding:9px 20px; border-radius:999px; cursor:pointer;
+  color:#d8c98d; background:rgba(30,25,10,.85);
+  border:2px solid rgba(247,220,111,.35); opacity:.75; }
+#btn-map-center.away { color:#1c1607; background:#f7dc6f; opacity:1;
+  border-color:#fff3c4; box-shadow:0 0 18px rgba(247,220,111,.65); }
 #map-hint { color:#d8c98d; font-size:13px; text-shadow:0 1px 6px #000;
   max-width:94vw; box-sizing:border-box; padding:0 8px; text-align:center;
   white-space:normal; word-break:break-word; overflow-wrap:anywhere; }
