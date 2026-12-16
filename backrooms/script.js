@@ -1113,8 +1113,8 @@ function drawMap() {
   ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.restore();
   $('map-title').textContent = cfg.name + ' · ' + cfg.sub + '（只顯示你走過的地方）';
-  $('map-hint').textContent = 'M / Esc 關閉 · 拖曳平移 · 點地圖切換近看(24格)/遠看(44格) · 目前' +
-    (VIEW <= 24 ? '近看' : '遠看');
+  $('map-hint').textContent = 'M / Esc 關閉 · 拖曳平移 · 滾輪縮放 · 點地圖切換近看/遠看 · 目前顯示 ' +
+    Math.round(VIEW) + ' 格';
 }
 function showBanner(text) {
   const b = $('level-banner');
@@ -2577,19 +2577,30 @@ function bindSettings() {
 }
 
 /* ---------------- 輸入 ---------------- */
+let pointerLockedAt = 0;
 document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) pointerLockedAt = performance.now();
   if (!document.pointerLockElement && G.state === 'playing' && !IS_TOUCH) {
     if (G.mapUnlocking) { G.mapUnlocking = false; return; }   // 開圖拖曳用，不關圖不暫停
     if (G.mapOpen) { closeMap(true); return; }   // Esc 先關地圖，不暫停（點畫面重新鎖定）
     pauseGame();
   }
 });
+/* 視角突轉防護：Pointer Lock 偶發 movementX/Y 異常尖峰（數千 px 的假位移），
+   以及剛鎖定/重鎖瞬間的跳動，一律過濾；正常快速轉身（單事件 ≤140px）不受影響 */
+function filterLookDelta(d, cap, spike) {
+  if (!isFinite(d) || Math.abs(d) > spike) return 0;   // 異常尖峰整軸丟棄
+  return clamp(d, -cap, cap);
+}
 document.addEventListener('mousemove', e => {
   if (G.state !== 'playing' || document.pointerLockElement !== canvas) return;
+  if (performance.now() - pointerLockedAt < 90) return;   // 剛鎖定/重鎖的跳動忽略
   const s = 0.0021 * settings.sens;
+  const dx = filterLookDelta(e.movementX, 140, 320);
+  const dy = filterLookDelta(e.movementY, 140, 320);
   // movementX>0（往右）→ yaw 減小 → 視角右轉；movementY<0（往上）→ pitch 增加 → 抬頭
-  G.yaw -= e.movementX * s;
-  G.pitch += (settings.invertY ? e.movementY : -e.movementY) * s;
+  G.yaw -= dx * s;
+  G.pitch += (settings.invertY ? dy : -dy) * s;
   G.pitch = clamp(G.pitch, -1.45, 1.45);
 });
 function lockPointer() {
@@ -2611,10 +2622,19 @@ document.addEventListener('mousedown', e => {
 document.addEventListener('mouseup', e => {
   if (e.button === 0) G.firing = false;
 });
-document.addEventListener('wheel', () => {
-  if (G.state !== 'playing' || G.mapOpen) return;
+document.addEventListener('wheel', e => {
+  if (G.state !== 'playing') return;
+  if (G.mapOpen) {
+    // 開地圖：滾輪縮放地圖（16–64 格平滑多段，以地圖中心/玩家為錨），不切槍
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;   // 行模式換算成 px
+    G.mapView = clamp((G.mapView || 24) * Math.exp(dy * 0.0012), 16, 64);
+    clampMapCenter();
+    drawMap();
+    return;
+  }
   switchWeapon(G.current === loadout.weapon ? 'pistol' : loadout.weapon);
-});
+}, { passive:false });
 function tryJump() {
   if (G.state === 'playing' && G.onGround) {
     G.velY = 7.1; G.onGround = false;
@@ -2667,10 +2687,13 @@ document.addEventListener('contextmenu', e => e.preventDefault());
         knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
         G.joyX = dx / max; G.joyY = dy / max;
         G.sprintTouch = d > max * 0.78;   // 搖桿滿推更容易衝刺
-      } else if (t.identifier === lookId && G.state === 'playing') {
+      } else if (t.identifier === lookId && G.state === 'playing' && !G.mapOpen) {
         const s = 0.0064 * settings.sens;   // 手機拖曳轉向靈敏度提高
-        G.yaw -= (t.clientX - lastX) * s;
-        G.pitch += (settings.invertY ? (t.clientY - lastY) : -(t.clientY - lastY)) * s;
+        // 觸控識別碼重用/事件串擾會造成座標瞬移，尖峰丟棄避免視角突轉
+        const dx = filterLookDelta(t.clientX - lastX, 90, 220);
+        const dy = filterLookDelta(t.clientY - lastY, 90, 220);
+        G.yaw -= dx * s;
+        G.pitch += (settings.invertY ? dy : -dy) * s;
         G.pitch = clamp(G.pitch, -1.45, 1.45);
         lastX = t.clientX; lastY = t.clientY;
       }
@@ -2709,14 +2732,37 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 (function initMapDrag() {
   const cv = $('map-canvas');
   let drag = null;   // { id, x, y, moved }
+  const pointers = new Map();   // 雙指縮放（手機）
+  let pinchDist = 0;
   cv.addEventListener('pointerdown', e => {
     if (!G.mapOpen) return;
-    drag = { id:e.pointerId, x:e.clientX, y:e.clientY, moved:0 };
+    pointers.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      drag = null;   // 雙指時取消平移/點擊判定
+    } else {
+      drag = { id:e.pointerId, x:e.clientX, y:e.clientY, moved:0 };
+    }
     try { cv.setPointerCapture(e.pointerId); } catch (err) {}
     e.preventDefault();
   });
   cv.addEventListener('pointermove', e => {
-    if (!drag || e.pointerId !== drag.id || !G.mapOpen) return;
+    if (!G.mapOpen) return;
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    if (pointers.size === 2 && pinchDist > 0) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d > 0) {
+        G.mapView = clamp((G.mapView || 24) * pinchDist / d, 16, 64);   // 張開放大、捏合縮小
+        pinchDist = d;
+        clampMapCenter();
+        drawMap();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
     drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -2732,6 +2778,8 @@ document.addEventListener('contextmenu', e => e.preventDefault());
     e.preventDefault();
   });
   const endDrag = e => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
     if (!drag || e.pointerId !== drag.id) return;
     const wasClick = drag.moved <= 6;   // 拖曳距離小才算點擊：切換近看/遠看
     drag = null;
