@@ -19,13 +19,13 @@ const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in wi
 /* ---------------- 資料 ---------------- */
 const WEAPONS = {
   rifle:   { name:'步槍',   desc:'全自動，均衡可靠，後室探索的標準配備。',
-             damage:16, interval:0.11, mag:30, reserve:180, reload:1.6, pellets:1, spread:0.016, auto:true,  kick:0.02 },
+             damage:16, interval:0.11, mag:30, reserve:180, reload:1.6, pellets:1, spread:0.016, auto:true,  kick:0.02, adsFov:52, adsSpread:0.35 },
   shotgun: { name:'霰彈槍', desc:'近距離一發入魂，實體貼臉時的救命稻草。',
-             damage:11, interval:0.85, mag:6,  reserve:42,  reload:2.4, pellets:8, spread:0.055, auto:false, kick:0.085 },
+             damage:11, interval:0.85, mag:6,  reserve:42,  reload:2.4, pellets:8, spread:0.055, auto:false, kick:0.085, adsFov:62, adsSpread:0.6 },
   sniper:  { name:'狙擊槍', desc:'一槍斃命多數實體，但射速慢、彈匣小。',
-             damage:150, interval:1.4, mag:5,  reserve:30,  reload:2.6, pellets:1, spread:0.001, auto:false, kick:0.13 },
+             damage:150, interval:1.4, mag:5,  reserve:30,  reload:2.6, pellets:1, spread:0.001, auto:false, kick:0.13, adsFov:24, adsSpread:0.2 },
   pistol:  { name:'手槍',   desc:'副武器，彈藥充足，關鍵時刻的備案。',
-             damage:22, interval:0.28, mag:12, reserve:96,  reload:1.2, pellets:1, spread:0.012, auto:false, kick:0.035 }
+             damage:22, interval:0.28, mag:12, reserve:96,  reload:1.2, pellets:1, spread:0.012, auto:false, kick:0.035, adsFov:60, adsSpread:0.45 }
 };
 const GEARS = {
   almond:     { name:'杏仁水補給包', desc:'起始杏仁水 +2 瓶。杏仁的香氣能讓你保持清醒。' },
@@ -96,7 +96,7 @@ const rawSettings = (() => {
   catch (e) { return null; }
 })();
 const settings = loadJSON('backrooms-fps-settings',
-  { sens:1, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false, v:SETTINGS_VERSION });
+  { sens:1, adsSens:0.7, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false, v:SETTINGS_VERSION });
 // 舊版設定可能存了錯誤的反轉狀態（導致一進遊戲方向相反）：遷移時重置為不反轉
 if (!rawSettings || rawSettings.v !== SETTINGS_VERSION) {
   settings.invertY = false;
@@ -104,6 +104,7 @@ if (!rawSettings || rawSettings.v !== SETTINGS_VERSION) {
 }
 settings.invertY = settings.invertY === true;   // 只認真正的 boolean，避免字串/數字誤判
 settings.sens = clamp(+settings.sens || 1, 0.3, 3);
+settings.adsSens = clamp(+settings.adsSens || 0.7, 0.2, 1.5);
 settings.fov = clamp(+settings.fov || 75, 60, 100);
 const loadout = loadJSON('backrooms-fps-loadout',
   { weapon:'rifle', gear:'almond', almond:1 });
@@ -217,7 +218,18 @@ const AudioSys = {
     o1.start(); o2.start(); lfo.start();
     this.humNodes = { g, o1, o2, lfo };
   },
-  setHumLevel(v) { if (this.humNodes) this.humNodes.g.gain.value = v; }
+  setHumLevel(v) { if (this.humNodes) this.humNodes.g.gain.value = v; },
+  setHumDetune(k) {   // 靠近非歐通道時嗡鳴變調（k 0..1）
+    if (!this.humNodes || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.humNodes.o1.frequency.setTargetAtTime(120 * (1 + k * 0.09), t, 0.08);
+    this.humNodes.o2.frequency.setTargetAtTime(60 * (1 + k * 0.14), t, 0.08);
+  },
+  portal() {   // 穿越空間摺疊：下掃嗡鳴＋高頻撕裂感（合成，無外部音檔）
+    this.tone(392, 0.55, 0.16, 'sine', 98);
+    this.tone(784, 0.4, 0.08, 'triangle', 196);
+    this.burst(0.45, 5200, 0.07, 'highpass');
+  }
 };
 
 /* ---------------- Three.js 場景 ---------------- */
@@ -239,8 +251,8 @@ function applyQuality() {
 function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = settings.fov;
-  camera.updateProjectionMatrix();
+  if (typeof updateAdsFov === 'function') updateAdsFov(1);
+  else { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
 }
 addEventListener('resize', onResize);
 
@@ -411,7 +423,7 @@ function generateMaze(seed, cfg) {
       for (let k = 0; k < 2; k++) {
         const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11 - k * 0.03, 0.11 - k * 0.03, CELL, 8),
           k ? pipeMat2 : pipeMat);
-        pipe.position.set(seg.x + nx * 0.32, 3.55 - k * 0.3, seg.z + nz * 0.32);
+        pipe.position.set(seg.x + nx * (0.27 - k * 0.03), 3.55 - k * 0.3, seg.z + nz * (0.27 - k * 0.03));   // 管背距牆面約 1cm，不浮空
         pipe.rotation.z = seg.rot === 0 ? Math.PI / 2 : 0;
         pipe.rotation.x = seg.rot === 1 ? Math.PI / 2 : 0;
         mazeGroup.add(pipe);
@@ -490,7 +502,7 @@ function generateMaze(seed, cfg) {
       blockedSegs.add(i);
       let nx = 0, nz = 0;
       if (seg.rot === 1) nx = seg.x < 0 ? 1 : -1; else nz = seg.z < 0 ? 1 : -1;
-      const bx = seg.x + nx * 0.75, bz = seg.z + nz * 0.75;
+      const bx = seg.x + nx * 0.68, bz = seg.z + nz * 0.68;   // 封堵深約 1.1m，背部貼齊牆面
       const rotY = Math.atan2(nx, nz);
       const mesh = buildBlockage(nextKind(), cfg);
       mesh.position.set(bx, 0, bz); mesh.rotation.y = rotY;
@@ -851,7 +863,7 @@ const G = {
   warnCd:0, msgTimer:0, time:0, downed:false,
   exitPos:null, interactTarget:null, memoryIdx:0, halluCd:0, enemyRespawnT:0,
   seed:0, levelId:'0', depth:0, cycle:0, totalShards:0, mapOpen:false, mapView:24, portalCd:0, guideT:0,
-  mapCx:0, mapCy:0, mapFollow:true, mapUnlocking:false   // 地圖視野中心（格）/ 是否跟隨玩家 / 開圖解除滑鼠鎖定中
+  mapCx:0, mapCy:0, mapFollow:true, mapUnlocking:false, ads:false, adsT:0, portalFx:0, portalNear:0   // 地圖視野中心（格）/ 是否跟隨玩家 / 開圖解除滑鼠鎖定中
 };
 function levelCfg() { return LEVELS[G.levelId] || LEVELS['0']; }
 function levelNeed() { return levelCfg().need + G.cycle; }
@@ -1020,7 +1032,8 @@ function loadLevel(id, first, opts) {
   G.yaw = spawnYaw(); G.pitch = 0;             // 面向開闊方向，不面牆角
   G.shards = opts.keepShards ? Math.floor(G.shards / 2) : 0;
   G.shardsNeed = levelNeed();
-  G.fireCd = 0; G.reloadTimer = 0; G.firing = false;
+  G.fireCd = 0; G.reloadTimer = 0; G.firing = false; G.ads = false;
+  if (!first) G.portalFx = Math.max(G.portalFx || 0, 0.85);   // 換層落地暗角漸退
   G.velY = 0; G.onGround = true; G.recoil = 0; G.gunKick = 0; G.bloom = 0;
   G.portalCd = 0; G.guideT = 0;
   if (!first && !opts.voidFall) {              // 進下一層：部分回復＋補給
@@ -1077,9 +1090,12 @@ function mapPlayerCell() {   // 玩家位置換算成地圖格座標（小數，
   return [(playerPos.x + half) / CELL, (playerPos.z + half) / CELL];
 }
 function clampMapCenter() {  // 視野夾在地圖邊界內（88×88），拖曳不能拖出界外
-  const VIEW = G.mapView || 24, lo = VIEW / 2, hi = GRID - VIEW / 2;
-  G.mapCx = clamp(G.mapCx, lo, Math.max(lo, hi));
-  G.mapCy = clamp(G.mapCy, lo, Math.max(lo, hi));
+  const VIEW = clamp(G.mapView || 24, 12, GRID);
+  G.mapView = VIEW;
+  if (VIEW >= GRID) { G.mapCx = GRID / 2; G.mapCy = GRID / 2; return; }   // 全圖：中心固定
+  const lo = VIEW / 2, hi = GRID - VIEW / 2;
+  G.mapCx = clamp(G.mapCx, lo, hi);
+  G.mapCy = clamp(G.mapCy, lo, hi);
 }
 function centerMapOnPlayer() {
   const [cx, cy] = mapPlayerCell();
@@ -1094,6 +1110,7 @@ function updateMapCenterBtn() {
 function toggleMap() {
   if (G.state !== 'playing') return;
   G.mapOpen = !G.mapOpen;
+  if (G.mapOpen) setAds(false);   // 開地圖不開鏡
   $('map-overlay').classList.toggle('hidden', !G.mapOpen);
   if (G.mapOpen) {
     centerMapOnPlayer();   // 每次開圖先回到玩家位置，之後可拖曳看其他已探索區
@@ -1133,7 +1150,7 @@ function drawMap() {
     if (cx < ox - 1 || cy < oy - 1 || cx > ox + VIEW || cy > oy + VIEW) continue;
     ctx.fillStyle = cfg.hasEntities ? '#8a6d2a' : '#54626b';
     ctx.fillRect(X(cx), Y(cy), cell + 0.5, cell + 0.5);   // 畫滿一格，路線形狀可辨
-    ctx.strokeStyle = '#ffeeb8'; ctx.lineWidth = Math.max(3, cell * 0.2);
+    ctx.strokeStyle = '#ffeeb8'; ctx.lineWidth = Math.max(1, Math.min(3, cell * 0.2));
     ctx.lineCap = 'square';
     ctx.beginPath();
     const w = mazeWalls[cy][cx], x0 = X(cx), y0 = Y(cy);
@@ -1268,9 +1285,9 @@ function buildChannelMesh(target) {
   } else if (target === '13') {  // 玻璃溫室門＋植被
     const glass=new THREE.Mesh(new THREE.PlaneGeometry(2.1,3.2),
       new THREE.MeshBasicMaterial({color:0xcfe8d8,transparent:true,opacity:0.35,side:THREE.DoubleSide}));
-    glass.position.set(0,1.6,0.16); g.add(glass);
-    box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),-1.05,1.65,0.2); box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),1.05,1.65,0.2);
-    box(0.08,3.2,0.08,M(0x3a5a44,0.6,0.4),0,1.6,0.2); box(2.2,0.12,0.12,M(0x3a5a44,0.6,0.4),0,3.3,0.2);
+    glass.position.set(0,1.6,0.03); g.add(glass);
+    box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),-1.05,1.65,0.07); box(0.12,3.3,0.12,M(0x3a5a44,0.6,0.4),1.05,1.65,0.07);
+    box(0.08,3.2,0.08,M(0x3a5a44,0.6,0.4),0,1.6,0.07); box(2.2,0.12,0.12,M(0x3a5a44,0.6,0.4),0,3.3,0.07);
     for (let i=0;i<7;i++){ const leaf=new THREE.Mesh(new THREE.ConeGeometry(0.22,1.1,6),M(0x3e7a34,1));
       leaf.position.set(-1.3+i*0.43,0.55,0.45); leaf.rotation.z=(i%3-1)*0.35; g.add(leaf); }
     const l=new THREE.PointLight(0xd8ffd8,13,11,1.8); l.position.set(0,2.9,1.1); g.add(l);
@@ -1295,9 +1312,9 @@ function buildShortcutMesh(target) {
   } else if (target === '13') {   // 玻璃溫室門
     const glass=new THREE.Mesh(new THREE.PlaneGeometry(1.9,3.1),
       new THREE.MeshBasicMaterial({color:0xd8f0dc,transparent:true,opacity:0.4,side:THREE.DoubleSide}));
-    glass.position.set(0,1.55,0.14); g.add(glass);
-    box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),-0.98,1.6,0.18); box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),0.98,1.6,0.18);
-    box(2.1,0.14,0.14,M(0x3a5a44,0.6,0.4),0,3.2,0.18);
+    glass.position.set(0,1.55,0.02); g.add(glass);
+    box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),-0.98,1.6,0.07); box(0.14,3.2,0.14,M(0x3a5a44,0.6,0.4),0.98,1.6,0.07);
+    box(2.1,0.14,0.14,M(0x3a5a44,0.6,0.4),0,3.2,0.07);
     for (let i=0;i<5;i++){ const leaf=new THREE.Mesh(new THREE.ConeGeometry(0.2,1.0,6),M(0x3e7a34,1));
       leaf.position.set(-0.9+i*0.45,0.5,0.42); leaf.rotation.z=(i%3-1)*0.3; g.add(leaf); }
     const l=new THREE.PointLight(0xd8ffd8,11,10,1.8); l.position.set(0,2.7,1.0); g.add(l);
@@ -1319,14 +1336,15 @@ function buildWorld(seed, cfg) {
   const usedSegs = new Set();
   // 從實際存在的牆段挑一段貼牆放置：回傳 {x,z,rotY}，物件正面（local +z）面向房間
   // depth = 物件深度，gap = 與牆面的間隙；牆厚 0.3，中心距牆段中心 0.15+depth/2+gap
-  const placeOnWall = (minDist, depth, gap, preferBoundary) => {
+  const placeOnWall = (minDist, depth, gap, preferBoundary, width, alongFixed) => {
     let cands = wallSegs.map((seg, i) => ({ seg, i }))
       .filter(({ seg, i }) => !usedSegs.has(i) && !blockedSegs.has(i) &&
-        !blockedCells.has(cellOf(seg.x, seg.z).join(',')) &&
         Math.hypot(seg.x - spawnX, seg.z - spawnZ) / CELL >= minDist);
     if (preferBoundary) {
+      // 出口房間寬 15m：牆段須在邊界且離角落夠遠，通道才不會戳出轉角/浮在側牆前
       const b = cands.filter(({ seg }) =>
-        Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01);
+        (seg.rot === 0 && Math.abs(Math.abs(seg.z) - half) < 0.01 && Math.abs(seg.x) < half - 9) ||
+        (seg.rot === 1 && Math.abs(Math.abs(seg.x) - half) < 0.01 && Math.abs(seg.z) < half - 9));
       if (b.length) cands = b;
     }
     if (!cands.length) cands = wallSegs.map((seg, i) => ({ seg, i })).filter(({ i }) => !usedSegs.has(i) && !blockedSegs.has(i));
@@ -1337,14 +1355,21 @@ function buildWorld(seed, cfg) {
     if (seg.rot === 0 && Math.abs(Math.abs(seg.z) - half) < 0.01) side = seg.z < 0 ? 1 : -1;
     else if (seg.rot === 1 && Math.abs(Math.abs(seg.x) - half) < 0.01) side = seg.x < 0 ? 1 : -1;
     else side = rng() < 0.5 ? 1 : -1;
-    const nx = seg.rot === 1 ? side : 0, nz = seg.rot === 0 ? side : 0;
+    let nx = seg.rot === 1 ? side : 0, nz = seg.rot === 0 ? side : 0;
+    // 面向的那一側若是封堵死路格，翻到另一側，避免物件埋進封堵區看似浮空
+    const sideCell = cellOf(seg.x + nx * CELL / 2, seg.z + nz * CELL / 2).join(',');
+    const otherCell = cellOf(seg.x - nx * CELL / 2, seg.z - nz * CELL / 2).join(',');
+    const onBoundary = Math.abs(Math.abs(seg.x) - half) < 0.01 || Math.abs(Math.abs(seg.z) - half) < 0.01;
+    if (!onBoundary && blockedCells.has(sideCell) && !blockedCells.has(otherCell)) { nx = -nx; nz = -nz; }
     const tx = seg.rot === 0 ? 1 : 0, tz = seg.rot === 1 ? 1 : 0;
-    const along = (rng() * 2 - 1) * 1.05;               // 沿牆偏移，仍在牆段範圍內
+    // 沿牆偏移依物件寬度夾制：物件兩端不超出牆段（牆段長 CELL+0.3）
+    const alongMax = Math.max(0, Math.min(1.05, (CELL + 0.3) / 2 - (width || 0) / 2 - 0.05));
+    const along = alongFixed !== undefined ? alongFixed : (rng() * 2 - 1) * alongMax;
     const dist = 0.15 + depth / 2 + (gap || 0.02);
     return {
       x: seg.x + tx * along + nx * dist,
       z: seg.z + tz * along + nz * dist,
-      rotY: Math.atan2(nx, nz)
+      rotY: Math.atan2(nx, nz), segI:i, segX:seg.x, segZ:seg.z, nx, nz, along
     };
   };
   // 地面/拾取物件：靠牆放置（距牆面 offset 公尺），不擋路中央
@@ -1376,7 +1401,7 @@ function buildWorld(seed, cfg) {
       const nx = seg.rot === 1 ? side : 0, nz = seg.rot === 0 ? side : 0;
       const rotY = Math.atan2(nx, nz);
       const target = targets[k];
-      const off = target === 'void' ? 0.35 : 0.42;
+      const off = target === 'void' ? 0.35 : target === '27' ? 0.28 : 0.16;   // 門框背部貼齊牆面（間隙 ≤3cm）
       const x = seg.x + nx * off, z = seg.z + nz * off;
       const g = buildShortcutMesh(target);
       g.rotation.y = rotY;
@@ -1388,7 +1413,9 @@ function buildWorld(seed, cfg) {
   }
   // 出口房間（離出生點夠遠）：集滿碎片後引導至此，三條通道憑特徵選下一層
   {
-    const spot = placeOnWall(56, 0.3, 0.01, true);
+    const spot = placeOnWall(56, 0.3, 0.01, true, 15, 0);
+    // 出口房間佔用相鄰邊界牆段，避免其他物件疊到通道上
+    wallSegs.forEach((sg, si) => { if (Math.hypot(sg.x - spot.segX, sg.z - spot.segZ) < 8.5) usedSegs.add(si); });
     G.exitPos = { x:spot.x, z:spot.z };
     const tx = Math.cos(spot.rotY), tz = -Math.sin(spot.rotY);   // local +x 方向
     const nx = Math.sin(spot.rotY), nz = Math.cos(spot.rotY);    // local +z（面向房間）
@@ -1400,7 +1427,7 @@ function buildWorld(seed, cfg) {
     const sign = textSprite('出口房間', '#ffe9a8', 3.2);
     sign.position.set(0, 3.9, 0.3); back.add(sign);
     back.rotation.y = spot.rotY;
-    back.position.set(spot.x - nx * 0.3, 0, spot.z - nz * 0.3);
+    back.position.set(spot.x - nx * 0.16, 0, spot.z - nz * 0.16);   // 背牆前臉距通道平面約 1cm，通道不浮空
     scene.add(back); G.items.push({ id:G.items.length, kind:'decor', x:spot.x, z:spot.z, mesh:back, taken:true });
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.7, WALL_H, 12, 1, true),
       new THREE.MeshBasicMaterial({ color:0xfff2b8, transparent:true, opacity:0,
@@ -1449,7 +1476,7 @@ function buildWorld(seed, cfg) {
   }
   // 補給櫃（E 互動開出隨機補給/事件）
   for (let i = 0; i < (cfg.hasEntities ? 40 : 60); i++) {
-    const spot = placeOnWall(5, 0.55, 0.02);
+    const spot = placeOnWall(5, 0.55, 0.02, false, 1.1);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.55),
@@ -1464,21 +1491,21 @@ function buildWorld(seed, cfg) {
   }
   // 假出口門（事件）
   for (let i = 0; i < (cfg.hasEntities ? 26 : 34); i++) {
-    const spot = placeOnWall(6, 0.16, 0.01);
+    const spot = placeOnWall(6, 0.16, 0.01, false, 1.35);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const door = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.85, 0.16),
       new THREE.MeshStandardMaterial({ color:0x5a3d12, roughness:0.6 }));
     door.position.y = 1.43; g.add(door);
     const sign = textSprite('出口', 'rgba(255,233,168,0.9)', 1.4);
-    sign.position.set(0, 3.3, 0.15); g.add(sign);
+    sign.position.set(0, 3.3, 0.1); g.add(sign);
     g.rotation.y = spot.rotY;
     addPropBox(x, z, spot.rotY, 1.35, 0.20, 0, 2.85);   // 門扇本體（略加厚貼齊牆面）
     addItem('fakedoor', x, z, g, '奇怪的門');
   }
   // 異常窗戶（事件）
   for (let i = 0; i < (cfg.hasEntities ? 26 : 44); i++) {
-    const spot = placeOnWall(6, 0.05, 0.02);
+    const spot = placeOnWall(6, 0, 0.01, false, 1.7);   // 窗面平面距牆面 1cm
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.1),
@@ -1498,7 +1525,7 @@ function buildWorld(seed, cfg) {
   }
   // 牆上塗鴉（地標提示）
   for (let i = 0; i < 70; i++) {
-    const spot = placeOnWall(3, 0, 0.02);
+    const spot = placeOnWall(3, 0, 0.01, false, 3.0);
     const x = spot.x, z = spot.z;
     const g = new THREE.Group();
     const txt = textSprite(GRAFFITI[(rng() * GRAFFITI.length) | 0],
@@ -1719,12 +1746,13 @@ function tryFire() {
   if (st.mag <= 0) { AudioSys.dryFire(); G.fireCd = 0.3; startReload(); return; }
   st.mag--;
   G.fireCd = w.interval;
-  G.recoil = Math.min(0.16, G.recoil + w.kick);              // 視角上抬（逐漸回復）
-  G.gunKick = Math.min(0.22, G.gunKick + w.kick * 1.7);      // 槍身後退/上跳
-  G.bloom = Math.min(0.05, G.bloom + w.kick * 0.35);         // 準心擴散
-  G.pitch = clamp(G.pitch + w.kick * 0.35, -1.45, 1.45);    // 部分後座力留在視角
-  G.yaw += rand(-1, 1) * w.kick * 0.16;                      // 水平抖動
-  G.shake = Math.min(0.35, G.shake + w.kick * 0.7);
+  const kick = w.kick * (1 - 0.35 * (G.adsT || 0));           // 開鏡後座力略減
+  G.recoil = Math.min(0.16, G.recoil + kick);              // 視角上抬（逐漸回復）
+  G.gunKick = Math.min(0.22, G.gunKick + kick * 1.7);      // 槍身後退/上跳
+  G.bloom = Math.min(0.05, G.bloom + kick * 0.35 * (1 - 0.5 * (G.adsT || 0)));         // 準心擴散
+  G.pitch = clamp(G.pitch + kick * 0.35, -1.45, 1.45);    // 部分後座力留在視角
+  G.yaw += rand(-1, 1) * kick * 0.16;                      // 水平抖動
+  G.shake = Math.min(0.35, G.shake + kick * 0.7);
   muzzleFlash.material.opacity = 0.95;
   muzzleFlash.rotation.z = rand(0, Math.PI);
   muzzleFlash.scale.setScalar(rand(0.9, 1.5) * (G.current === 'sniper' || G.current === 'shotgun' ? 1.5 : 1));
@@ -1734,13 +1762,13 @@ function tryFire() {
   if (MP.active && !MP.isHost) {
     const o = camera.getWorldPosition(new THREE.Vector3());
     const d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-    mpSendToHost({ t:'shoot', weapon:G.current, ox:o.x, oy:o.y, oz:o.z, dx:d.x, dy:d.y, dz:d.z });
+    mpSendToHost({ t:'shoot', weapon:G.current, ads:G.adsT || 0, ox:o.x, oy:o.y, oz:o.z, dx:d.x, dy:d.y, dz:d.z });
     updateHUD();
     return;
   }
   const origin = camera.getWorldPosition(new THREE.Vector3());
   for (let i = 0; i < w.pellets; i++) {
-    const sp = w.spread + G.bloom;
+    const sp = (w.spread + G.bloom) * (1 - (G.adsT || 0) * (1 - w.adsSpread));   // 開鏡散布變小
     const dir = new THREE.Vector3(
       rand(-sp, sp), rand(-sp, sp), -1).normalize()
       .applyQuaternion(camera.quaternion);
@@ -1993,12 +2021,36 @@ function updateGuide(dt) {
   G.guideT -= dt;
   if (G.guideT <= 0) { G.guideT = 4; AudioSys.tone(196, 0.5, 0.06, 'sine', 220); }
 }
+/* 開鏡（ADS）：右鍵/手機按鈕按住，FOV 平滑縮小、散布與後座力降低、移速略降 */
+function adsWeapon() { return WEAPONS[G.current] || WEAPONS.rifle; }
+function updateAdsFov() {
+  const t = G.adsT || 0, e = t * t * (3 - 2 * t);   // smoothstep
+  const target = settings.fov + (adsWeapon().adsFov - settings.fov) * e;
+  if (Math.abs(camera.fov - target) > 0.01) {
+    camera.fov = target; camera.updateProjectionMatrix();
+  }
+}
+function setAds(on) {
+  G.ads = !!on && G.state === 'playing' && !G.mapOpen && !G.downed;
+}
+function updateAds(dt) {
+  if (G.state !== 'playing' || G.mapOpen || G.downed) G.ads = false;
+  const rate = G.ads ? dt / 0.16 : -dt / 0.13;
+  G.adsT = clamp((G.adsT || 0) + rate, 0, 1);
+  updateAdsFov();
+  const ch = $('crosshair'), ov = $('ads-overlay');
+  if (ch) ch.className = G.adsT > 0.5 ? (G.current === 'sniper' ? 'ads-sniper' : 'ads') : '';
+  if (ov) {
+    ov.className = G.current === 'sniper' && G.adsT > 0.05 ? 'sniper' : '';
+    ov.style.opacity = G.current === 'sniper' ? G.adsT : 0;
+  }
+}
 function updateGame(dt) {
   gunGroup.visible = !G.downed;
   G.elapsed = (performance.now() - G.startTime) / 1000;
   // 移動（倒地不能動）
   const sprint = G.keys['ShiftLeft'] || G.keys['ShiftRight'] || G.sprintTouch;
-  const speed = (G.downed ? 0 : sprint ? 6.4 : 4.3) * (IS_TOUCH && (G.joyX || G.joyY) ? 1.18 : 1);
+  const speed = (G.downed ? 0 : sprint && !G.ads ? 6.4 : 4.3) * (IS_TOUCH && (G.joyX || G.joyY) ? 1.18 : 1) * (1 - 0.35 * (G.adsT || 0));   // 開鏡移速略降、不能衝刺
   const joyCurve = v => Math.sign(v) * Math.pow(Math.abs(v), 0.72);  // 搖桿手感：小推也有速度
   let mx = (G.keys['KeyD'] ? 1 : 0) - (G.keys['KeyA'] ? 1 : 0) + joyCurve(G.joyX);
   let mz = (G.keys['KeyS'] ? 1 : 0) - (G.keys['KeyW'] ? 1 : 0) + joyCurve(G.joyY);
@@ -2010,8 +2062,27 @@ function updateGame(dt) {
   collide(playerPos, 0.42);
   revealAround(playerPos.x, playerPos.z);   // 地圖迷霧：只記自己走過的地方
   if (G.mapOpen) drawMap();
+  updateAds(dt);
   updateGuide(dt);
   // 非歐幾里得通道：走進開口，從地圖另一側對應位置出來（保持朝向）
+  // 非歐通道接近效果：暗角收縮＋色偏 overlay、嗡鳴變調、偶發燈光閃爍
+  {
+    let near = 0;
+    if (G.portals) for (const pt of G.portals) {
+      const d = Math.hypot(pt.x - playerPos.x, pt.z - playerPos.z);
+      if (d < 7) near = Math.max(near, 1 - d / 7);
+    }
+    G.portalNear = near;
+    G.portalFx = Math.max(0, (G.portalFx || 0) - dt * 1.9);
+    const ov = $('portal-overlay');
+    if (ov) {
+      const k = Math.max(near * 0.55, G.portalFx);
+      ov.style.opacity = k;
+      ov.style.transform = 'scale(' + (1.12 - k * 0.12) + ')';
+    }
+    AudioSys.setHumDetune(Math.max(near, G.portalFx));
+    if (near > 0.55 && Math.random() < dt * 2.2) flickerOverlay();
+  }
   G.portalCd -= dt;
   if (G.portalCd <= 0 && G.portals) {
     for (const pt of G.portals) {
@@ -2022,9 +2093,9 @@ function updateGame(dt) {
           playerPos.z = other.z + other.inZ * 2.4;
           collide(playerPos, 0.42);
           G.portalCd = 2.5;
+          G.portalFx = 1;   // 穿越瞬間：暗角收縮＋白閃 overlay（朝向不變）
           revealAround(playerPos.x, playerPos.z);
-          flickerOverlay();
-          AudioSys.anomaly();
+          AudioSys.portal();
           showMessage('空間摺疊了……你從另一側走了出來。');
           if (MP.active) mpSendState(true);
         }
@@ -2086,9 +2157,15 @@ function updateGame(dt) {
     playerPos.z);
   camera.rotation.order = 'YXZ';
   camera.rotation.set(G.pitch + G.recoil, G.yaw, sanityRoll);
-  gunGroup.position.z = -0.55 + G.gunKick * 0.55;
-  gunGroup.position.y = -0.24 + (moving && G.onGround ? Math.sin(G.bobT) * 0.012 : 0)
-    + G.gunKick * 0.16 - (G.reloadTimer > 0 ? 0.09 : 0);
+  {
+    const at = G.adsT || 0, ae = at * at * (3 - 2 * at);
+    const adsY = G.current === 'sniper' ? -0.11 : G.current === 'shotgun' ? -0.07 : -0.085;
+    gunGroup.position.x = 0.26 * (1 - ae);
+    gunGroup.position.z = (-0.55 + 0.1 * ae) + G.gunKick * 0.55;
+    gunGroup.position.y = (-0.24 + (adsY + 0.24) * ae) +
+      (moving && G.onGround ? Math.sin(G.bobT) * 0.012 * (1 - ae) : 0)
+      + G.gunKick * 0.16 - (G.reloadTimer > 0 ? 0.09 : 0);
+  }
   gunGroup.rotation.x = G.gunKick * 1.5 + (G.reloadTimer > 0 ? 0.5 : 0);
   if (muzzleFlash) muzzleFlash.material.opacity =
     Math.max(0, muzzleFlash.material.opacity - dt * 14);
@@ -2416,7 +2493,7 @@ function hostInteract(it, bySlot) {
         return;
       }
     }
-    AudioSys.door(); AudioSys.anomaly(); flickerOverlay();
+    AudioSys.door(); AudioSys.portal(); G.portalFx = 1;   // 通道/捷徑共用穿越過場
     if (it.target === 'void') {
       showMessage('你墜入了虛空……');
       travelTo('0', { voidFall:true });
@@ -2583,7 +2660,7 @@ function pauseGame() {
   if (G.state !== 'playing') return;
   closeMap();
   G.state = 'paused';
-  G.firing = false;
+  G.firing = false; G.ads = false;
   G.keys = {}; G.joyX = 0; G.joyY = 0;
   showScreen('screen-pause');
 }
@@ -2632,6 +2709,7 @@ function renderEquip() {
 function renderSettings() {
   $('set-sens').value = settings.sens;
   $('out-sens').textContent = (+settings.sens).toFixed(1);
+  const adsEl = $('set-adssens'); if (adsEl) { adsEl.value = settings.adsSens; $('out-adssens').textContent = (+settings.adsSens).toFixed(2); }
   $('set-master').value = settings.master;
   $('out-master').textContent = Math.round(settings.master * 100) + '%';
   $('set-sfx').value = settings.sfx;
@@ -2644,6 +2722,7 @@ function renderSettings() {
 function bindSettings() {
   const on = (id, fn) => $(id).addEventListener('input', e => { fn(e.target); saveSettings(); renderSettings(); });
   on('set-sens', t => settings.sens = +t.value);
+  if ($('set-adssens')) on('set-adssens', t => settings.adsSens = +t.value);
   on('set-master', t => { settings.master = +t.value; AudioSys.init(); AudioSys.applyVolume(); });
   on('set-sfx', t => { settings.sfx = +t.value; AudioSys.init(); AudioSys.applyVolume(); });
   on('set-fov', t => { settings.fov = +t.value; onResize(); });
@@ -2661,29 +2740,49 @@ function bindSettings() {
 /* ---------------- 輸入 ---------------- */
 let pointerLockedAt = 0;
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) pointerLockedAt = performance.now();
+  if (document.pointerLockElement === canvas) {
+    pointerLockedAt = performance.now();
+    lookBucket.tokens = 0; lookBucket.last = performance.now();   // 重鎖後首批事件不甩視角
+  }
   if (!document.pointerLockElement && G.state === 'playing' && !IS_TOUCH) {
     if (G.mapUnlocking) { G.mapUnlocking = false; return; }   // 開圖拖曳用，不關圖不暫停
     if (G.mapOpen) { closeMap(true); return; }   // Esc 先關地圖，不暫停（點畫面重新鎖定）
     pauseGame();
   }
 });
-/* 視角突轉防護：Pointer Lock 偶發 movementX/Y 異常尖峰（數千 px 的假位移），
-   以及剛鎖定/重鎖瞬間的跳動，一律過濾；正常快速轉身（單事件 ≤140px）不受影響 */
+/* 視角突轉防護（第二層）：單事件尖峰過濾擋不住「尖峰被拆成許多中等事件
+   在同一幀累積」（高回報率滑鼠/瀏覽器 coalescing、卡頓後事件洪水），
+   故再加角速度 token bucket：容量 0.45 rad、回填 34 rad/s。
+   正常快速轉身（180°/150ms ≈ 21 rad/s）不受影響；瞬間洪水最多甩 0.45 rad 後被壓住。 */
 function filterLookDelta(d, cap, spike) {
   if (!isFinite(d) || Math.abs(d) > spike) return 0;   // 異常尖峰整軸丟棄
   return clamp(d, -cap, cap);
 }
-document.addEventListener('mousemove', e => {
-  if (G.state !== 'playing' || document.pointerLockElement !== canvas) return;
-  if (performance.now() - pointerLockedAt < 90) return;   // 剛鎖定/重鎖的跳動忽略
-  const s = 0.0021 * settings.sens;
-  const dx = filterLookDelta(e.movementX, 140, 320);
-  const dy = filterLookDelta(e.movementY, 140, 320);
-  // movementX>0（往右）→ yaw 減小 → 視角右轉；movementY<0（往上）→ pitch 增加 → 抬頭
-  G.yaw -= dx * s;
-  G.pitch += (settings.invertY ? dy : -dy) * s;
+const lookBucket = { tokens:0.45, last:0 };
+function applyLook(dxPx, dyPx, sensScale) {
+  const now = performance.now();
+  const dt = Math.min(0.25, Math.max(0, (now - lookBucket.last) / 1000));
+  lookBucket.last = now;
+  lookBucket.tokens = Math.min(0.45, lookBucket.tokens + dt * 34);
+  const adsFactor = 1 - (G.adsT || 0) * (1 - settings.adsSens);   // 開鏡靈敏度倍率
+  const s = sensScale * settings.sens * adsFactor;
+  let rx = dxPx * s, ry = dyPx * s;
+  const mag = Math.hypot(rx, ry);
+  if (mag > lookBucket.tokens) {
+    const k = mag > 0 ? lookBucket.tokens / mag : 0;
+    rx *= k; ry *= k;
+  }
+  lookBucket.tokens = Math.max(0, lookBucket.tokens - Math.min(mag, lookBucket.tokens));
+  // dx>0（往右）→ yaw 減小 → 右轉；dy<0（往上）→ pitch 增加 → 抬頭
+  G.yaw -= rx;
+  G.pitch += (settings.invertY ? ry : -ry);
   G.pitch = clamp(G.pitch, -1.45, 1.45);
+}
+document.addEventListener('mousemove', e => {
+  if (G.state !== 'playing' || document.pointerLockElement !== canvas || G.mapOpen) return;
+  if (performance.now() - pointerLockedAt < 180) return;   // 剛鎖定/重鎖首批事件忽略
+  applyLook(filterLookDelta(e.movementX, 140, 320),
+            filterLookDelta(e.movementY, 140, 320), 0.0021);
 });
 function lockPointer() {
   if (IS_TOUCH) return;
@@ -2696,21 +2795,24 @@ canvas.addEventListener('click', () => {
 document.addEventListener('mousedown', e => {
   AudioSys.init(); AudioSys.startHum();
   // 只有 Pointer Lock 下的左鍵才開火；拖曳轉視角（未鎖定/觸控拖曳）不會誤射
-  if (G.state === 'playing' && !G.mapOpen && e.button === 0 && !IS_TOUCH &&
+  if (G.state === 'playing' && !G.mapOpen && !IS_TOUCH &&
       document.pointerLockElement === canvas) {
-    G.firing = true; G.firedOnce = false;
+    if (e.button === 0) { G.firing = true; G.firedOnce = false; }
+    if (e.button === 2) { e.preventDefault(); setAds(true); }   // 按住右鍵開鏡
   }
 });
 document.addEventListener('mouseup', e => {
   if (e.button === 0) G.firing = false;
+  if (e.button === 2) setAds(false);
 });
+addEventListener('blur', () => { G.firing = false; setAds(false); });
 document.addEventListener('wheel', e => {
   if (G.state !== 'playing') return;
   if (G.mapOpen) {
     // 開地圖：滾輪縮放地圖（16–64 格平滑多段，以地圖中心/玩家為錨），不切槍
     e.preventDefault();
     const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;   // 行模式換算成 px
-    G.mapView = clamp((G.mapView || 24) * Math.exp(dy * 0.0012), 16, 64);
+    G.mapView = clamp((G.mapView || 24) * Math.exp(dy * 0.0012), 12, GRID);
     clampMapCenter();
     drawMap();
     return;
@@ -2770,13 +2872,9 @@ document.addEventListener('contextmenu', e => e.preventDefault());
         G.joyX = dx / max; G.joyY = dy / max;
         G.sprintTouch = d > max * 0.78;   // 搖桿滿推更容易衝刺
       } else if (t.identifier === lookId && G.state === 'playing' && !G.mapOpen) {
-        const s = 0.0064 * settings.sens;   // 手機拖曳轉向靈敏度提高
-        // 觸控識別碼重用/事件串擾會造成座標瞬移，尖峰丟棄避免視角突轉
-        const dx = filterLookDelta(t.clientX - lastX, 90, 220);
-        const dy = filterLookDelta(t.clientY - lastY, 90, 220);
-        G.yaw -= dx * s;
-        G.pitch += (settings.invertY ? dy : -dy) * s;
-        G.pitch = clamp(G.pitch, -1.45, 1.45);
+        // 觸控識別碼重用/事件串擾會造成座標瞬移：尖峰丟棄＋角速度限速
+        applyLook(filterLookDelta(t.clientX - lastX, 90, 220),
+                  filterLookDelta(t.clientY - lastY, 90, 220), 0.0064);
         lastX = t.clientX; lastY = t.clientY;
       }
     }
@@ -2808,6 +2906,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
   hold('btn-touch-jump', () => tryJump());
   hold('btn-touch-interact', () => tryInteract());
   hold('btn-touch-map', () => toggleMap());
+  hold('btn-touch-ads', () => setAds(true), () => setAds(false));   // 按住開鏡、放開退鏡
 })();
 
 /* 地圖拖曳平移（滑鼠/手指）＋點地圖切換近看/遠看＋回到玩家位置按鈕 */
@@ -2836,7 +2935,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       if (d > 0) {
-        G.mapView = clamp((G.mapView || 24) * pinchDist / d, 16, 64);   // 張開放大、捏合縮小
+        G.mapView = clamp((G.mapView || 24) * pinchDist / d, 12, GRID);   // 張開放大、捏合縮小
         pinchDist = d;
         clampMapCenter();
         drawMap();
@@ -3085,11 +3184,12 @@ function mpHostOnData(pl, data) {
   } else if (data.t === 'shoot') {
     // 房主判定客人射擊
     const w = WEAPONS[data.weapon] || WEAPONS.pistol;
+    const gsp = w.spread * (1 - clamp(data.ads || 0, 0, 1) * (1 - w.adsSpread));
     const origin = new THREE.Vector3(data.ox, data.oy, data.oz);
     alertEnemies(data.ox, data.oz, 26);
     for (let i = 0; i < w.pellets; i++) {
-      const dir = new THREE.Vector3(data.dx + rand(-w.spread, w.spread),
-        data.dy + rand(-w.spread, w.spread), data.dz).normalize();
+      const dir = new THREE.Vector3(data.dx + rand(-gsp, gsp),
+        data.dy + rand(-gsp, gsp), data.dz).normalize();
       shootRay(origin, dir, w.damage);
     }
   } else if (data.t === 'interactReq') {

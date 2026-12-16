@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>後室 Level 0 — 黃色房間探索</title>
 <meta name="description" content="3D 第一人稱探索：在後室 Level 0 的黃色房間迷宮中收集記憶碎片、躲避實體，找到出口。">
-<link rel="stylesheet" href="style.css?v=20261216o">
+<link rel="stylesheet" href="style.css?v=20261216p">
 </head>
 <body>
 <canvas id="game-canvas"></canvas>
@@ -13,6 +13,8 @@
 <div id="damage-flash"></div>
 <div id="flicker-overlay"></div>
 <div id="sanity-overlay"></div>
+<div id="portal-overlay"></div>
+<div id="ads-overlay"></div>
 
 <!-- 載入失敗提示 -->
 <div id="load-error" class="hidden">
@@ -36,7 +38,7 @@
       <button id="btn-settings" class="menu-btn">設定</button>
     </nav>
     <p class="menu-loadout" id="menu-loadout"></p>
-    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · E 互動 · M 地圖 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
+    <p class="menu-controls">WASD 移動 · 滑鼠瞄準 · 左鍵射擊 · 按住右鍵開鏡 · E 互動 · M 地圖 · Shift 衝刺 · 空白鍵跳躍 · R 換彈 · 1/2 切武器 · Q 喝杏仁水</p>
     <p class="menu-controls">材質：ambientCG（CC0）· 引擎：Three.js（MIT）· 詳見 CREDITS.md</p>
   </div>
 </section>
@@ -114,6 +116,8 @@
     <h2>設定</h2>
     <label class="setting-row"><span>滑鼠靈敏度</span>
       <input type="range" id="set-sens" min="0.3" max="3" step="0.1"><output id="out-sens"></output></label>
+    <label class="setting-row"><span>開鏡靈敏度</span>
+      <input type="range" id="set-adssens" min="0.2" max="1.5" step="0.05"><output id="out-adssens"></output></label>
     <label class="setting-row"><span>主音量</span>
       <input type="range" id="set-master" min="0" max="1" step="0.05"><output id="out-master"></output></label>
     <label class="setting-row"><span>音效音量</span>
@@ -173,6 +177,7 @@
   <button id="btn-touch-pause">暫停</button>
   <button id="btn-touch-interact" class="hidden">互動</button>
   <button id="btn-touch-map">地圖</button>
+  <button id="btn-touch-ads">開鏡</button>
 </div>
 
 <!-- 地圖迷霧（M 開關，只顯示自己走過的區域） -->
@@ -217,7 +222,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="textures.js?v=20261216o"></script>
-<script src="script.js?v=20261216o"></script>
+<script src="textures.js?v=20261216p"></script>
+<script src="script.js?v=20261216p"></script>
 </body>
 </html>
