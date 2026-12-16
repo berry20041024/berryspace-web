@@ -856,8 +856,78 @@ const G = {
 function levelCfg() { return LEVELS[G.levelId] || LEVELS['0']; }
 function levelNeed() { return levelCfg().need + G.cycle; }
 function difficultyScale() { return 1 + G.depth * 0.14; }
-/* 地圖迷霧：只記自己走過的格子，每個玩家獨立、不同步 */
+/* 地圖迷霧：只記自己走過的格子，每個玩家獨立、不同步。
+   本機持久化：每層已探索格子以 bitset base64 存 localStorage
+   （88×88=7744 格 → 968 bytes → base64 約 1.3KB/層，六層約 7.8KB）。
+   重生、死亡重開、換層回來、下次遊玩都保留；格局固定所以跨輪次共用。
+   每層記錄 layoutSeed，格局版本改變時舊迷霧自動失效重置。 */
 const explored = new Set();
+const FOG_KEY = 'backrooms-fps-fog-v1';
+let fogLevelId = null;      // 目前 explored 對應的層級
+let fogDirty = false, fogSaveTimer = 0;
+function fogStore() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FOG_KEY) || 'null');
+    if (raw && raw.v === 1 && raw.grid === GRID && raw.levels) return raw;
+  } catch (e) { /* 損壞就當沒有紀錄 */ }
+  return { v:1, grid:GRID, levels:{} };
+}
+function encodeExplored() {
+  const bytes = new Uint8Array(Math.ceil(GRID * GRID / 8));
+  for (const key of explored) {
+    const i = key.indexOf(',');
+    const idx = (+key.slice(i + 1)) * GRID + (+key.slice(0, i));
+    if (idx >= 0 && idx < GRID * GRID) bytes[idx >> 3] |= 1 << (idx & 7);
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 512)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 512));
+  return btoa(bin);
+}
+function decodeExplored(b64) {
+  explored.clear();
+  try {
+    const bin = atob(b64);
+    for (let idx = 0; idx < GRID * GRID; idx++) {
+      const byte = bin.charCodeAt(idx >> 3);
+      if (byte & (1 << (idx & 7))) explored.add((idx % GRID) + ',' + ((idx / GRID) | 0));
+    }
+  } catch (e) { explored.clear(); }
+}
+function saveFogNow() {
+  if (!fogLevelId || !fogDirty) return;
+  fogDirty = false;
+  clearTimeout(fogSaveTimer); fogSaveTimer = 0;
+  try {
+    const store = fogStore();
+    store.levels[fogLevelId] = { seed:(LEVELS[fogLevelId] || {}).layoutSeed,
+                                 data:encodeExplored() };
+    localStorage.setItem(FOG_KEY, JSON.stringify(store));
+  } catch (e) { /* 容量滿/隱私模式：略過，不影響遊玩 */ }
+}
+function scheduleFogSave() {   // 節流：探索新格子後 2 秒批次寫入，不每幀寫
+  fogDirty = true;
+  if (fogSaveTimer) return;
+  fogSaveTimer = setTimeout(saveFogNow, 2000);
+}
+function loadFogForLevel(id) {
+  saveFogNow();                // 先把上一層的探索存好
+  fogLevelId = id;
+  const entry = fogStore().levels[id];
+  if (entry && entry.seed === (LEVELS[id] || {}).layoutSeed && entry.data)
+    decodeExplored(entry.data);
+  else explored.clear();       // 無紀錄或格局版本已變：該層迷霧重置
+}
+function clearFogRecord() {
+  try { localStorage.removeItem(FOG_KEY); } catch (e) {}
+  fogDirty = false;
+  clearTimeout(fogSaveTimer); fogSaveTimer = 0;
+  explored.clear();            // 遊玩中周圍 3×3 會由 revealAround 自然補回
+}
+addEventListener('beforeunload', saveFogNow);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveFogNow();
+});
 function cellOf(x, z) {
   const half = GRID * CELL / 2;
   return [clamp(Math.floor((x + half) / CELL), 0, GRID - 1),
@@ -865,10 +935,15 @@ function cellOf(x, z) {
 }
 function revealAround(x, z) {
   const [cx, cy] = cellOf(x, z);
+  let added = false;
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const nx = cx + dx, ny = cy + dy;
-    if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID) explored.add(nx + ',' + ny);
+    if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID) {
+      const key = nx + ',' + ny;
+      if (!explored.has(key)) { explored.add(key); added = true; }
+    }
   }
+  if (added && fogLevelId) scheduleFogSave();
 }
 const MEMORIES = [
   '……放學的鐘聲。走廊盡頭有人喊了你的名字，你回頭，卻想不起來是誰。',
@@ -929,7 +1004,7 @@ function startGame(seed) {
   AudioSys.init(); AudioSys.startHum(); AudioSys.setHumLevel(0.02);
 }
 /* 載入某一層：格局固定（layoutSeed），事件/實體位置由 run seed 隨機。
-   多人全隊同步呼叫（房主廣播），地圖迷霧各自重置、不同步。 */
+   多人全隊同步呼叫（房主廣播），地圖迷霧各自本機保留、不同步。 */
 function loadLevel(id, first, opts) {
   opts = opts || {};
   G.levelId = LEVELS[id] ? id : '0';
@@ -938,7 +1013,7 @@ function loadLevel(id, first, opts) {
   const cfg = levelCfg();
   generateMaze(cfg.layoutSeed, cfg);          // 固定格局
   clearWorld();
-  explored.clear();                            // 迷霧重置（只記自己的）
+  loadFogForLevel(G.levelId);                  // 迷霧載入本機紀錄（重生/換層/下次遊玩保留）
   closeMap();
   const [sx, sz] = cellCenter(1, 1);
   playerPos.set(sx, 1.62, sz);
@@ -970,7 +1045,7 @@ function loadLevel(id, first, opts) {
     ? '集滿 ' + G.shardsNeed + ' 枚碎片（全隊共享）：擊退精英/小 Boss/大 Boss 或完成事件，再跟著引導去出口房間選通道。'
     : '這一層沒有實體。集滿 ' + G.shardsNeed + ' 枚碎片（全隊共享）：完成事件取得，再跟著引導去出口房間選通道。');
 }
-/* 前往指定層級（房主/單人觸發；多人全隊同步、地圖迷霧各自重置） */
+/* 前往指定層級（房主/單人觸發；多人全隊同步、地圖迷霧各自本機保留） */
 function travelTo(targetId, opts) {
   opts = opts || {};
   const depth = opts.voidFall ? G.depth : G.depth + 1;
@@ -2574,6 +2649,13 @@ function bindSettings() {
   on('set-fov', t => { settings.fov = +t.value; onResize(); });
   on('set-quality', t => { settings.quality = t.value; applyQuality(); });
   on('set-inverty', t => settings.invertY = t.checked);
+  $('btn-clear-fog').onclick = () => {
+    if (confirm('確定要清除所有層級的地圖探索紀錄嗎？迷霧會回到未探索狀態。')) {
+      clearFogRecord();
+      $('btn-clear-fog').textContent = '地圖紀錄已清除';
+      setTimeout(() => { $('btn-clear-fog').textContent = '清除地圖紀錄'; }, 2000);
+    }
+  };
 }
 
 /* ---------------- 輸入 ---------------- */
@@ -3147,7 +3229,7 @@ function mpGuestOnData(data) {
   } else if (data.t === 'level') {
     G.seed = data.seed;
     loadLevel(data.levelId, false, { depth:data.depth, voidFall:!!data.voidFall,
-      keepShards:!!data.voidFall });   // 全隊同步；迷霧各自重置不同步
+      keepShards:!!data.voidFall });   // 全隊同步；迷霧各自本機保留不同步
     playerPos.x += (MP.mySlot - 1) * 1.6;
     playerPos.z += (MP.mySlot - 1) * 1.6;
   } else if (data.t === 'win') {
