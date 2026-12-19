@@ -1,8 +1,8 @@
 'use strict';
-/* 星誓冒險團 — 中世紀奇幻 2D 回合制 RPG（單人 MVP v0.1.0）
+/* 星誓冒險團 — 中世紀奇幻 2D 回合制 RPG（單人 MVP v0.1.1）
    多人預留：戰鬥結算為純函數 resolveTurn(state, action, rng)，
    之後 PeerJS 房主權威可直接搬用同一套結算。 */
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
 /* ===== 美術資產設定表（之後換使用者圖片只改這裡） =====
    填入圖片路徑即改用圖片，留空用內建原創 SVG。 */
