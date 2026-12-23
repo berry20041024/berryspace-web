@@ -50,11 +50,11 @@
   <div id="toast"></div>
   <button id="pauseBtn" class="hidden" aria-label="暫停">❚❚</button>
   <button id="dashBtn">衝刺</button>
-  <div id="ver">v1.1.0 · agent-test-game</div>
+  <div id="ver">v1.2.0 · agent-test-game</div>
 
   <div class="overlay" id="menu">
     <h1>星塵漂流<span class="en">STARDUST DRIFT</span></h1>
-    <p>收集星塵升級，躲開暗影小怪。<br>橘色衝鋒怪會蓄力衝刺，綠色分裂怪被打爆會分裂！<br>衝刺可以撞開敵人，還有短暫無敵！</p>
+    <p>收集星塵升級，躲開暗影小怪。<br>橘色衝鋒怪會蓄力衝刺，綠色分裂怪被打爆會分裂！<br>撿道具：💣清屏 🧲吸星 🛡️護盾 ✖️雙倍分 💖回血<br>衝刺可以撞開敵人，還有短暫無敵！</p>
     <p id="bestLine">最佳成績：0</p>
     <button class="btn" id="startBtn">開始漂流</button>
     <p style="font-size:13px;color:#8fa3dd">鍵盤：WASD / 方向鍵移動 · 空白鍵衝刺 · P 暫停<br>手機：拖曳移動 · 按「衝刺」鈕衝刺</p>
@@ -83,7 +83,7 @@
 
 <script>
 "use strict";
-const VERSION = "v1.1.0";
+const VERSION = "v1.2.0";
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 let W = 0, H = 0, DPR = 1;
@@ -122,13 +122,13 @@ const BEST_KEY = "stardust-drift-best-v1";
 let best = 0;
 try{ best = parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0; }catch(e){}
 let state = "menu"; // menu | playing | levelup | paused | over
-let player, enemies, stars, particles, keys, joy, spawnT, starT, waveT, shake;
+let player, enemies, stars, particles, powerups, keys, joy, spawnT, starT, waveT, shake, powerT, doubleT;
 let score, wave, level, xp, xpNeed, combo, comboT, timeAlive;
 
 function reset(){
   player = { x:W/2, y:H/2, vx:0, vy:0, r:16, speed:265, hp:3, maxHp:3,
              dashCd:0, dashCdMax:1.6, dashT:0, invuln:0, magnet:90, scoreMul:1, face:1 };
-  enemies = []; stars = []; particles = []; keys = {}; joy = null;
+  enemies = []; stars = []; particles = []; powerups = []; keys = {}; joy = null; powerT = 9; doubleT = 0;
   spawnT = 0; starT = 0; waveT = 0; shake = 0;
   score = 0; wave = 1; level = 1; xp = 0; xpNeed = 6; combo = 0; comboT = 0; timeAlive = 0;
   for (let i=0;i<8;i++) spawnStar();
@@ -162,6 +162,41 @@ function toast(msg){
   const el = document.getElementById("toast");
   el.textContent = msg; el.style.opacity = 1;
   clearTimeout(toast._t); toast._t = setTimeout(()=> el.style.opacity = 0, 1400);
+}
+
+
+// ---------- powerups ----------
+const POWERUPS = [
+  { kind:"bomb",   ico:"💣", name:"星核炸彈", color:"#ff8a5c" },
+  { kind:"magnet", ico:"🧲", name:"磁力爆發", color:"#7dd7ff" },
+  { kind:"shield", ico:"🛡️", name:"護盾",     color:"#9fe3ff" },
+  { kind:"double", ico:"✖️", name:"雙倍分",   color:"#ffd76e" },
+  { kind:"heart",  ico:"💖", name:"回復愛心", color:"#ff7d9c" }
+];
+function spawnPowerup(){
+  const def = POWERUPS[Math.floor(Math.random()*POWERUPS.length)];
+  const m = 56;
+  powerups.push({ ...def, x:rand(m,Math.max(m+1,W-m)), y:rand(m+80,Math.max(m+81,H-m)), r:17, t:0, life:11 });
+}
+function applyPowerup(p){
+  toast(p.ico + " " + p.name);
+  burst(p.x,p.y,p.color,22,240);
+  if (p.kind === "bomb"){
+    shake = 16; beep(120,.5,"sawtooth",.16,40);
+    for (const e of enemies) burst(e.x,e.y,"#ffb18c",10,220);
+    score += Math.round(enemies.length * 15 * player.scoreMul);
+    enemies = [];
+  } else if (p.kind === "magnet"){
+    beep(660,.3,"sine",.12,1320);
+    for (const st of stars){ const dx=player.x-st.x, dy=player.y-st.y, d=Math.hypot(dx,dy)||1; st.vx=dx/d*620; st.vy=dy/d*620; }
+  } else if (p.kind === "shield"){
+    player.invuln = Math.max(player.invuln, 5); beep(523,.3,"triangle",.12,784);
+  } else if (p.kind === "double"){
+    doubleT = 10; beep(784,.25,"triangle",.12,1175);
+  } else if (p.kind === "heart"){
+    player.hp = Math.min(player.maxHp, player.hp+1); beep(659,.3,"sine",.12,988);
+  }
+  updateHud();
 }
 
 // ---------- upgrades ----------
@@ -288,6 +323,15 @@ function update(dt){
   if (spawnT <= 0 && enemies.length < 6 + wave*2){ spawnT = interval; spawnEnemy(); }
   starT -= dt;
   if (starT <= 0 && stars.length < 14){ starT = .8; spawnStar(); }
+  powerT -= dt; doubleT = Math.max(0, doubleT - dt);
+  if (powerT <= 0){ powerT = rand(11,17); if (powerups.length < 2) spawnPowerup(); }
+  for (let i=powerups.length-1;i>=0;i--){
+    const p = powerups[i]; p.t += dt; p.life -= dt;
+    if (p.life <= 0){ powerups.splice(i,1); continue; }
+    if (Math.hypot(player.x-p.x, player.y-p.y) < player.r + p.r){
+      powerups.splice(i,1); applyPowerup(p);
+    }
+  }
 
   // stars
   for (let i=stars.length-1;i>=0;i--){
@@ -297,11 +341,23 @@ function update(dt){
     s.vx *= .92; s.vy *= .92; s.x += s.vx*dt; s.y += s.vy*dt;
     if (d < player.r + s.r + 4){
       stars.splice(i,1); combo++; comboT = 2.2;
-      const gain = Math.round(10 * player.scoreMul * (1 + Math.min(combo,20)*.05));
+      const gain = Math.round(10 * player.scoreMul * (doubleT>0?2:1) * (1 + Math.min(combo,20)*.05));
       score += gain; xp++; sfx.pick(); burst(s.x,s.y,"#ffd76e",8,140);
       if (xp >= xpNeed){ xp = 0; level++; xpNeed = Math.round(xpNeed*1.45)+2; updateHud(); levelUp(); return; }
       updateHud();
     }
+  }
+  // powerups
+  for (const p of powerups){
+    const bob = Math.sin(p.t*3)*4, fade = p.life < 2.5 ? (Math.floor(now/140)%2 ? .35 : 1) : 1;
+    ctx.save(); ctx.translate(p.x, p.y+bob); ctx.globalAlpha = fade;
+    ctx.shadowColor = p.color; ctx.shadowBlur = 18;
+    ctx.fillStyle = "rgba(12,20,48,.88)";
+    ctx.strokeStyle = p.color; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0,0,p.r,0,6.283); ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.font = "19px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(p.ico, 0, 1);
+    ctx.restore();
   }
   // enemies
   for (let i=enemies.length-1;i>=0;i--){
@@ -332,7 +388,7 @@ function update(dt){
         e.vx = -dx/d*460; e.vy = -dy/d*460;
         burst(e.x,e.y,"#b18cff",12,220);
         if (e.hp <= 0){
-          enemies.splice(i,1); score += Math.round(25*player.scoreMul); burst(e.x,e.y,"#8f6bff",20,260);
+          enemies.splice(i,1); score += Math.round(25*player.scoreMul*(doubleT>0?2:1)); burst(e.x,e.y,"#8f6bff",20,260);
           if (e.type === "splitter"){
             for (let k=0;k<2;k++) enemies.push({ x:e.x+rand(-14,14), y:e.y+rand(-14,14), vx:rand(-160,160), vy:rand(-160,160),
               r:11, hp:1, type:"mini", speed:rand(105,130)+wave*6, t:rand(0,6.28), knock:0, state:"chase", stateT:2, dashVx:0, dashVy:0 });
