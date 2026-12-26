@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>愛麗絲深淵遠征 v0.1.0</title>
+<title>愛麗絲深淵遠征 v0.1.1</title>
 <meta name="description" content="原創掛機刷寶 RPG：陪 Alice 自動戰鬥、掉寶換裝、挑戰深淵 Boss。">
 <style>
 :root{
@@ -249,13 +249,69 @@ footer.note{text-align:center;color:var(--muted);font-size:11.5px;margin-top:14p
 @keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .toast.out{opacity:0;transition:opacity .35s}
 .hidden{display:none!important}
+/* ===== 手機橫式版面（844x390 等矮螢幕） ===== */
+@media(orientation:landscape) and (max-height:500px){
+  .wrap{max-width:none;padding:6px 10px 14px}
+  header.top{padding:2px 2px 6px;gap:8px}
+  h1{font-size:16px}
+  .subtitle{display:none}
+  .pill{padding:4px 10px;font-size:13px}
+  .layout{grid-template-columns:minmax(360px,1.05fr) minmax(300px,1fr);align-items:start;gap:10px}
+  .arena-card{position:sticky;top:6px}
+  .card{padding:7px 10px}
+  .stage-label{font-size:15px}
+  .navbtn{width:30px;height:30px}
+  .bigbtn{padding:7px 12px}
+  .progress-wrap{margin-top:5px}
+  .progress-label{font-size:11px;margin-bottom:3px}
+  .battlefield{min-height:0;margin-top:6px;padding:7px 8px 6px}
+  .alice-frame{width:68px}
+  .monster-art{width:68px}
+  .monster-art.boss-art{width:86px}
+  .fighter .fname{font-size:13px;margin:4px 0 3px}
+  .fighter .fsub{display:none}
+  .hptext{font-size:10.5px;margin-top:2px}
+  #expText{display:none}
+  .vs{font-size:16px}
+  .skills{margin-top:6px;gap:6px}
+  .skill{min-height:44px;padding:4px 4px 3px}
+  .skill .sic{font-size:14px;line-height:1.05}
+  .skill .sname{font-size:11.5px;margin-top:0}
+  .skill .scd{font-size:10.5px}
+  .stats-strip{margin-top:6px;gap:6px}
+  .stat-box{padding:3px 3px}
+  .stat-box .sv{font-size:13px}
+  .stat-box .sl{font-size:10px;margin-top:0}
+  .tabs{top:6px;margin-bottom:9px}
+  .tabs button{padding:7px 4px}
+  footer.note{margin-top:9px}
+}
+/* ===== 強制轉橫檢查（手機直式全螢幕阻擋） ===== */
+#rotateOverlay{position:fixed;inset:0;z-index:200;display:none;
+  align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(700px 500px at 50% 0%,rgba(94,225,255,.22),transparent 60%),
+    linear-gradient(180deg,#0b1026,#141b3d);
+  text-align:center;touch-action:none;overscroll-behavior:none}
+#rotateOverlay.show{display:flex}
+body.rotate-blocked{overflow:hidden}
+.rotate-box{max-width:340px}
+.rotate-icon{width:118px;height:118px;margin:0 auto 18px;display:block}
+.rotate-phone{transform-origin:50% 50%;animation:rotatePhone 2.2s ease-in-out infinite}
+@keyframes rotatePhone{
+  0%,18%{transform:rotate(0deg)}
+  48%,82%{transform:rotate(-90deg)}
+  100%{transform:rotate(0deg)}
+}
+.rotate-title{font-size:27px;font-weight:900;letter-spacing:.08em;margin:0 0 10px}
+.rotate-sub{font-size:14.5px;line-height:1.75;color:var(--muted);margin:0}
+.rotate-sub b{color:var(--accent)}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
     <div class="titlebox">
-      <h1>愛麗絲深淵遠征<span class="ver">v0.1.0</span></h1>
+      <h1>愛麗絲深淵遠征<span class="ver">v0.1.1</span></h1>
       <div class="subtitle">掛機刷寶 RPG・自動戰鬥、掉寶換裝、挑戰深淵</div>
     </div>
     <span class="pill gold" id="goldPill">🪙 0</span>
@@ -359,7 +415,27 @@ footer.note{text-align:center;color:var(--muted);font-size:11.5px;margin-top:14p
     </section>
   </div>
 
-  <footer class="note">《愛麗絲深淵遠征》v0.1.0・原創掛機刷寶 MVP<br>存檔只存在本機瀏覽器，不需登入</footer>
+  <footer class="note">《愛麗絲深淵遠征》v0.1.1・原創掛機刷寶 MVP<br>存檔只存在本機瀏覽器，不需登入</footer>
+</div>
+
+<div id="rotateOverlay" role="alertdialog" aria-modal="true" aria-label="請把手機轉橫">
+  <div class="rotate-box">
+    <svg class="rotate-icon" viewBox="0 0 120 120" aria-hidden="true">
+      <path d="M22 34 A42 42 0 0 1 84 16" fill="none" stroke="#ffd166" stroke-width="4"
+        stroke-linecap="round" stroke-dasharray="1 9"/>
+      <path d="M84 6 L86 19 L73 15 Z" fill="#ffd166"/>
+      <g class="rotate-phone">
+        <rect x="42" y="20" width="36" height="80" rx="9" fill="rgba(94,225,255,.12)"
+          stroke="#5ee1ff" stroke-width="3.5"/>
+        <rect x="48" y="31" width="24" height="52" rx="3" fill="rgba(94,225,255,.28)"/>
+        <circle cx="60" cy="92" r="3" fill="#5ee1ff"/>
+        <rect x="54" y="25" width="12" height="3" rx="1.5" fill="#5ee1ff"/>
+      </g>
+    </svg>
+    <p class="rotate-title">請把手機轉橫</p>
+    <p class="rotate-sub">橫式畫面才能看到完整的戰場、技能與裝備欄位。<br>
+      轉橫後會<b>自動繼續</b>，進度不會消失。</p>
+  </div>
 </div>
 
 <div class="overlay" id="overlay"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
@@ -368,7 +444,7 @@ footer.note{text-align:center;color:var(--muted);font-size:11.5px;margin-top:14p
 <script>
 "use strict";
 /* ============ 基本資料 ============ */
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const SAVE_KEY = "alice-idle-abyss-save-v1";
 const KILLS_PER_STAGE = 8;
 const BOSS_TIME = 30;
@@ -1280,6 +1356,25 @@ function init(){
 }
 window.__game = { get state(){return S;}, calcStats, genItem, addItem, spawnMonster,
                   renderAll, get monster(){return monster;}, save, VERSION };
+
+/* ============ 強制轉橫檢查（手機直式阻擋，無關閉選項） ============ */
+function checkOrientation(){
+  const coarse = window.matchMedia("(pointer:coarse)").matches ||
+    (navigator.maxTouchPoints > 0 && window.matchMedia("(hover:none)").matches);
+  const portrait = window.innerHeight > window.innerWidth;
+  const phoneLike = Math.min(window.innerWidth, window.innerHeight) <= 600;
+  const blocked = coarse && portrait && phoneLike;
+  document.getElementById("rotateOverlay").classList.toggle("show", blocked);
+  document.body.classList.toggle("rotate-blocked", blocked);
+  return blocked;
+}
+window.addEventListener("resize", checkOrientation);
+window.addEventListener("orientationchange", checkOrientation);
+if(window.matchMedia){
+  const mq = window.matchMedia("(orientation:portrait)");
+  if(mq.addEventListener) mq.addEventListener("change", checkOrientation);
+}
+checkOrientation();
 init();
 </script>
 </body>
