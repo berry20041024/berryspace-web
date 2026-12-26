@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>愛麗絲深淵遠征 v0.1.1</title>
+<title>愛麗絲深淵遠征 v0.1.2</title>
 <meta name="description" content="原創掛機刷寶 RPG：陪 Alice 自動戰鬥、掉寶換裝、挑戰深淵 Boss。">
 <style>
 :root{
@@ -40,6 +40,9 @@ h1 .ver{font-size:11px;color:var(--accent);border:1px solid var(--line);
   border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:700;
 }
 .pill.gold{color:var(--gold)}
+.fsbtn{cursor:pointer;color:var(--accent);border-color:rgba(94,225,255,.5)}
+.fsbtn svg{width:15px;height:15px;flex:0 0 auto}
+.fsbtn:active{transform:scale(.96)}
 .layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 @media(min-width:860px){
   .layout{grid-template-columns:minmax(400px,1fr) 1fr;align-items:start}
@@ -249,42 +252,75 @@ footer.note{text-align:center;color:var(--muted);font-size:11.5px;margin-top:14p
 @keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .toast.out{opacity:0;transition:opacity .35s}
 .hidden{display:none!important}
-/* ===== 手機橫式版面（844x390 等矮螢幕） ===== */
-@media(orientation:landscape) and (max-height:500px){
-  .wrap{max-width:none;padding:6px 10px 14px}
-  header.top{padding:2px 2px 6px;gap:8px}
-  h1{font-size:16px}
+/* ===== 手機橫式全螢幕版面（轉橫後放大填滿 100dvw/100dvh） ===== */
+@media(orientation:landscape) and (max-height:500px) and (pointer:coarse),
+       (orientation:landscape) and (max-height:500px) and (hover:none) and (max-width:950px){
+  html,body{height:100dvh;overflow:hidden}
+  body{min-height:100dvh}
+  .wrap{width:100dvw;height:100dvh;max-width:none;margin:0;
+    padding:calc(5px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right))
+            calc(5px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+    display:flex;flex-direction:column}
+  header.top{padding:0 2px 5px;gap:8px;flex:0 0 auto;flex-wrap:nowrap}
+  .titlebox{min-width:0}
+  h1{font-size:16px;white-space:nowrap}
   .subtitle{display:none}
-  .pill{padding:4px 10px;font-size:13px}
-  .layout{grid-template-columns:minmax(360px,1.05fr) minmax(300px,1fr);align-items:start;gap:10px}
-  .arena-card{position:sticky;top:6px}
-  .card{padding:7px 10px}
-  .stage-label{font-size:15px}
-  .navbtn{width:30px;height:30px}
-  .bigbtn{padding:7px 12px}
-  .progress-wrap{margin-top:5px}
-  .progress-label{font-size:11px;margin-bottom:3px}
-  .battlefield{min-height:0;margin-top:6px;padding:7px 8px 6px}
-  .alice-frame{width:68px}
-  .monster-art{width:68px}
-  .monster-art.boss-art{width:86px}
-  .fighter .fname{font-size:13px;margin:4px 0 3px}
+  .pill{padding:5px 11px;font-size:13.5px;white-space:nowrap}
+  .layout{flex:1 1 auto;min-height:0;
+    grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);align-items:stretch;gap:8px}
+  .card{padding:7px 10px;border-radius:13px;min-height:0}
+  .arena-card{position:static;display:flex;flex-direction:column;overflow:hidden}
+  .layout>section:last-child{overflow-y:auto;overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;scrollbar-width:thin}
+  .stage-label{font-size:16px}
+  .navbtn{width:34px;height:34px;font-size:17px}
+  .bigbtn{padding:8px 14px;font-size:14px}
+  .progress-wrap{margin-top:4px}
+  .progress-label{font-size:11.5px;margin-bottom:3px}
+  .bar{height:9px}
+  .battlefield{flex:1 1 auto;min-height:0;margin-top:5px;padding:6px 10px 6px}
+  .alice-frame{width:clamp(76px,25dvh,108px)}
+  .monster-art{width:clamp(76px,25dvh,108px)}
+  .monster-art.boss-art{width:clamp(88px,29dvh,124px)}
+  .fighter .fname{font-size:14px;margin:4px 0 3px;line-height:1.25}
   .fighter .fsub{display:none}
-  .hptext{font-size:10.5px;margin-top:2px}
+  .bar.hp{height:12px}
+  .hptext{display:none}
+  .bar.exp{margin-top:4px}
   #expText{display:none}
-  .vs{font-size:16px}
-  .skills{margin-top:6px;gap:6px}
-  .skill{min-height:44px;padding:4px 4px 3px}
-  .skill .sic{font-size:14px;line-height:1.05}
-  .skill .sname{font-size:11.5px;margin-top:0}
-  .skill .scd{font-size:10.5px}
-  .stats-strip{margin-top:6px;gap:6px}
-  .stat-box{padding:3px 3px}
-  .stat-box .sv{font-size:13px}
-  .stat-box .sl{font-size:10px;margin-top:0}
-  .tabs{top:6px;margin-bottom:9px}
-  .tabs button{padding:7px 4px}
-  footer.note{margin-top:9px}
+  .vs{font-size:18px}
+  .float-num{font-size:19px}
+  .float-num.crit{font-size:26px}
+  .skills{margin-top:6px;gap:7px;flex:0 0 auto}
+  .skill{min-height:42px;padding:4px 6px;display:flex;align-items:center;
+    justify-content:center;gap:6px}
+  .skill .sic{font-size:17px;line-height:1}
+  .skill .sname{font-size:13px;margin-top:0;white-space:nowrap}
+  .skill .scd{font-size:11px;margin-top:0;white-space:nowrap}
+  .stats-strip{margin-top:6px;gap:7px;flex:0 0 auto}
+  .stat-box{padding:6px 3px;display:flex;align-items:baseline;justify-content:center;gap:5px}
+  .stat-box .sv{font-size:15px}
+  .stat-box .sl{font-size:10.5px;margin-top:0;white-space:nowrap}
+  .tabs{top:0;margin-bottom:9px}
+  .tabs button{padding:9px 4px;font-size:14.5px}
+  h2.sec{margin:11px 0 7px}
+  .slot{min-height:78px;padding:7px 3px 6px}
+  .slot .sic2{width:34px;height:34px;font-size:17px}
+  footer.note{display:none}
+  .overlay{align-items:center;padding:14px}
+  .sheet{border-radius:18px;max-height:94dvh}
+}
+@media(orientation:landscape) and (max-height:380px) and (pointer:coarse),
+       (orientation:landscape) and (max-height:380px) and (hover:none) and (max-width:950px){
+  .alice-frame{width:clamp(64px,21dvh,86px)}
+  .monster-art{width:clamp(64px,21dvh,86px)}
+  .monster-art.boss-art{width:clamp(80px,26dvh,106px)}
+  .skill{min-height:38px}
+  .skill .sic{font-size:15px}
+  .stat-box .sv{font-size:14px}
+  h1{font-size:15px}
+  .stage-label{font-size:15px}
+  .navbtn{width:31px;height:31px}
 }
 /* ===== 強制轉橫檢查（手機直式全螢幕阻擋） ===== */
 #rotateOverlay{position:fixed;inset:0;z-index:200;display:none;
@@ -311,11 +347,12 @@ body.rotate-blocked{overflow:hidden}
 <div class="wrap">
   <header class="top">
     <div class="titlebox">
-      <h1>愛麗絲深淵遠征<span class="ver">v0.1.1</span></h1>
+      <h1>愛麗絲深淵遠征<span class="ver">v0.1.2</span></h1>
       <div class="subtitle">掛機刷寶 RPG・自動戰鬥、掉寶換裝、挑戰深淵</div>
     </div>
     <span class="pill gold" id="goldPill">🪙 0</span>
     <span class="pill" id="levelPill">Lv.1</span>
+    <button class="pill fsbtn" id="fsBtn" aria-label="切換全螢幕" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span id="fsLabel">全螢幕</span></button>
   </header>
 
   <div class="layout">
@@ -415,7 +452,7 @@ body.rotate-blocked{overflow:hidden}
     </section>
   </div>
 
-  <footer class="note">《愛麗絲深淵遠征》v0.1.1・原創掛機刷寶 MVP<br>存檔只存在本機瀏覽器，不需登入</footer>
+  <footer class="note">《愛麗絲深淵遠征》v0.1.2・原創掛機刷寶 MVP<br>存檔只存在本機瀏覽器，不需登入</footer>
 </div>
 
 <div id="rotateOverlay" role="alertdialog" aria-modal="true" aria-label="請把手機轉橫">
@@ -444,7 +481,7 @@ body.rotate-blocked{overflow:hidden}
 <script>
 "use strict";
 /* ============ 基本資料 ============ */
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const SAVE_KEY = "alice-idle-abyss-save-v1";
 const KILLS_PER_STAGE = 8;
 const BOSS_TIME = 30;
@@ -1357,17 +1394,67 @@ function init(){
 window.__game = { get state(){return S;}, calcStats, genItem, addItem, spawnMonster,
                   renderAll, get monster(){return monster;}, save, VERSION };
 
-/* ============ 強制轉橫檢查（手機直式阻擋，無關閉選項） ============ */
-function checkOrientation(){
-  const coarse = window.matchMedia("(pointer:coarse)").matches ||
+/* ============ 強制轉橫檢查（手機直式阻擋，無關閉選項）＋轉橫全螢幕 ============ */
+function isCoarsePhone(){
+  return window.matchMedia("(pointer:coarse)").matches ||
     (navigator.maxTouchPoints > 0 && window.matchMedia("(hover:none)").matches);
+}
+function isPhoneLandscape(){
+  return isCoarsePhone() && window.innerWidth >= window.innerHeight &&
+    Math.min(window.innerWidth, window.innerHeight) <= 600;
+}
+let wasPhoneLandscape = false;
+let fsAutoArmed = false; /* 每次進入手機橫式只自動嘗試一次全螢幕 */
+function checkOrientation(){
+  const coarse = isCoarsePhone();
   const portrait = window.innerHeight > window.innerWidth;
   const phoneLike = Math.min(window.innerWidth, window.innerHeight) <= 600;
   const blocked = coarse && portrait && phoneLike;
   document.getElementById("rotateOverlay").classList.toggle("show", blocked);
   document.body.classList.toggle("rotate-blocked", blocked);
+  const land = isPhoneLandscape();
+  if(land && !wasPhoneLandscape) fsAutoArmed = true;
+  if(!land) fsAutoArmed = false;
+  wasPhoneLandscape = land;
   return blocked;
 }
+async function tryEnterFullscreen(){
+  if(document.fullscreenElement) return true;
+  const el = document.documentElement;
+  if(!el.requestFullscreen) return false;
+  try{ await el.requestFullscreen({navigationUI:"hide"}); }
+  catch(e){
+    try{ await el.requestFullscreen(); }
+    catch(e2){ return false; }
+  }
+  try{
+    if(screen.orientation && screen.orientation.lock)
+      await screen.orientation.lock("landscape");
+  }catch(e){ /* 鎖定方向不支援時忽略，遊戲照常 */ }
+  return !!document.fullscreenElement;
+}
+function syncFsButton(){
+  const on = !!document.fullscreenElement;
+  const label = document.getElementById("fsLabel");
+  const btn = document.getElementById("fsBtn");
+  if(label) label.textContent = on ? "離開全螢幕" : "全螢幕";
+  if(btn) btn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+document.addEventListener("fullscreenchange", syncFsButton);
+document.getElementById("fsBtn").addEventListener("click", () => {
+  fsAutoArmed = false;
+  if(document.fullscreenElement){
+    if(document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }else{
+    tryEnterFullscreen();
+  }
+});
+/* 轉橫後第一次點按（使用者手勢）自動進全螢幕；失敗或退出後不反覆嘗試 */
+document.addEventListener("pointerdown", () => {
+  if(!fsAutoArmed) return;
+  fsAutoArmed = false;
+  if(isPhoneLandscape() && !document.fullscreenElement) tryEnterFullscreen();
+}, true);
 window.addEventListener("resize", checkOrientation);
 window.addEventListener("orientationchange", checkOrientation);
 if(window.matchMedia){
