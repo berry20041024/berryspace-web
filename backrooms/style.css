@@ -6,7 +6,16 @@ html,body { width:100%; height:100%; overflow:hidden; background:#1a1503;
 .hidden { display:none !important; }
 
 #vignette { position:fixed; inset:0; pointer-events:none; z-index:5;
-  background:radial-gradient(ellipse at center, transparent 55%, rgba(20,14,0,.55) 100%); }
+  background:radial-gradient(ellipse at center, transparent 42%, rgba(16,11,0,.72) 100%); }
+#grade-overlay { position:fixed; inset:0; pointer-events:none; z-index:4;
+  background:linear-gradient(180deg, rgba(120,110,20,.10), rgba(30,40,10,.14));
+  mix-blend-mode:overlay; }
+#grain-overlay { position:fixed; inset:-60px; pointer-events:none; z-index:5; opacity:.07;
+  background-image:repeating-conic-gradient(rgba(255,255,255,.6) 0 .00007turn, transparent .00007turn .00014turn);
+  background-size:180px 180px; animation:grainShift .45s steps(3) infinite; }
+@keyframes grainShift { 0%{transform:translate(0,0)} 33%{transform:translate(-22px,14px)}
+  66%{transform:translate(16px,-20px)} 100%{transform:translate(0,0)} }
+@media (prefers-reduced-motion: reduce) { #grain-overlay { animation:none; } }
 #damage-flash { position:fixed; inset:0; pointer-events:none; z-index:6; opacity:0;
   background:radial-gradient(ellipse at center, rgba(180,0,0,.15) 40%, rgba(180,0,0,.65) 100%);
   transition:opacity .12s; }

@@ -96,13 +96,14 @@ const rawSettings = (() => {
   catch (e) { return null; }
 })();
 const settings = loadJSON('backrooms-fps-settings',
-  { sens:1, adsSens:0.7, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false, v:SETTINGS_VERSION });
+  { sens:1, adsSens:0.7, master:0.8, sfx:0.9, fov:75, quality:'medium', invertY:false, postfx:true, v:SETTINGS_VERSION });
 // 舊版設定可能存了錯誤的反轉狀態（導致一進遊戲方向相反）：遷移時重置為不反轉
 if (!rawSettings || rawSettings.v !== SETTINGS_VERSION) {
   settings.invertY = false;
   settings.v = SETTINGS_VERSION;
 }
-settings.invertY = settings.invertY === true;   // 只認真正的 boolean，避免字串/數字誤判
+settings.invertY = settings.invertY === true;
+settings.postfx = settings.postfx !== false;   // 光影特效（顆粒/色調/輝光）預設開   // 只認真正的 boolean，避免字串/數字誤判
 settings.sens = clamp(+settings.sens || 1, 0.3, 3);
 settings.adsSens = clamp(+settings.adsSens || 0.7, 0.2, 1.5);
 settings.fov = clamp(+settings.fov || 75, 60, 100);
@@ -235,17 +236,25 @@ const AudioSys = {
 /* ---------------- Three.js 場景 ---------------- */
 const canvas = $('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, powerPreference:'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;   // 電影式色調，燈管高光不過曝成死白
+renderer.toneMappingExposure = 1.18;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2a2105);
 scene.fog = new THREE.FogExp2(0x3a2f0a, 0.03);
 const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 120);
 scene.add(camera);
 
+let autoDprScale = 1;   // 自動降級：幀率不足時逐步降低解析度保流暢
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   const cap = settings.quality === 'low' ? 1 : settings.quality === 'high' ? 2 : 1.5;
-  renderer.setPixelRatio(Math.min(dpr, cap));
+  renderer.setPixelRatio(Math.max(0.6, Math.min(dpr, cap) * autoDprScale));
   renderer.shadowMap.enabled = settings.quality === 'high';
+  const fx = settings.postfx && settings.quality !== 'low';
+  for (const id of ['grain-overlay','grade-overlay']) {
+    const el = $(id); if (el) el.style.display = fx ? '' : 'none';
+  }
   onResize();
 }
 function onResize() {
@@ -269,9 +278,26 @@ const CELL = 5.2, GRID = 88, WALL_H = 4.6;   // 88×88 格 ≈ 458m 見方，沿
 const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
 const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
 const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
-const wallMat = new THREE.MeshStandardMaterial({ map:wallTex, roughness:0.94 });
-const floorMat = new THREE.MeshStandardMaterial({ map:carpetTex, roughness:1 });
-const ceilMat = new THREE.MeshStandardMaterial({ map:ceilTex, roughness:0.95 });
+function noiseRoughTex(base, spread, rx, ry) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), img = g.createImageData(128, 128);
+  let seed = 1234567;
+  for (let i = 0; i < img.data.length; i += 4) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const v = Math.max(0, Math.min(255, base + ((seed >> 8) % spread) - spread / 2));
+    img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  return t;
+}
+const wallMat = new THREE.MeshStandardMaterial({ map:wallTex, roughness:0.9,
+  roughnessMap:noiseRoughTex(215, 70, 2.6, 2.3) });
+const floorMat = new THREE.MeshStandardMaterial({ map:carpetTex, roughness:0.96,
+  roughnessMap:noiseRoughTex(235, 50, GRID, GRID) });
+const ceilMat = new THREE.MeshStandardMaterial({ map:ceilTex, roughness:0.92,
+  roughnessMap:noiseRoughTex(220, 60, GRID, GRID) });
 
 const hemiLight = new THREE.HemisphereLight(0xfff2c0, 0x4a3a10, 0.85);
 scene.add(hemiLight);
@@ -296,7 +322,7 @@ function generateMaze(seed, cfg) {
   rng = mulberry32(seed || 12345);
   // 層級氛圍：背景/霧/材質色調/燈光
   scene.background.setHex(cfg.bg);
-  scene.fog.color.setHex(cfg.fog); scene.fog.density = cfg.fogD;
+  scene.fog.color.setHex(cfg.fog); scene.fog.density = cfg.fogD * 1.18;
   wallMat.color.setHex(cfg.wallTint); floorMat.color.setHex(cfg.floorTint);
   ceilMat.color.setHex(cfg.ceilTint);
   hemiLight.color.setHex(cfg.hemiSky); hemiLight.groundColor.setHex(cfg.hemiGround);
@@ -371,17 +397,26 @@ function generateMaze(seed, cfg) {
   // 日光燈面板
   const panelGeo = new THREE.BoxGeometry(2.3, 0.07, 0.7);
   const panelMat = new THREE.MeshBasicMaterial({ color:cfg.panel });
+  panelMat.color.multiplyScalar(1.55);   // 超過 1 的亮度配合 ACES 形成燈管輝光感
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
     if ((x + y) % 2 === 0 && rng() < 0.62)   // 大圖降低遠處燈具密度（InstancedMesh＋霧效遮擋）
       spots.push([x * CELL - half + CELL / 2, y * CELL - half + CELL / 2]);
   const panels = new THREE.InstancedMesh(panelGeo, panelMat, spots.length);
+  const panelCol = new THREE.Color();
   spots.forEach(([x, z], i) => {
     e.set(0, (i % 2) * Math.PI / 2, 0); q.setFromEuler(e);
     v.set(x, WALL_H - 0.05, z); m.compose(v, q, s);
     panels.setMatrixAt(i, m);
-    lightPanels.push({ x, z });
+    // 熄滅區：以格座標雜湊出整片暗區，少數燈管全滅、部分半亮（固定格局、多人一致）
+    const gx = Math.round((x + half) / CELL), gz = Math.round((z + half) / CELL);
+    const zone = Math.sin(gx * 12.9898 + gz * 78.233) * 43758.5453;
+    const zf = zone - Math.floor(zone);
+    const dim = zf < 0.07 ? 0.04 : zf < 0.16 ? 0.45 : 1;
+    panelCol.setScalar(dim); panels.setColorAt(i, panelCol);
+    if (dim > 0.2) lightPanels.push({ x, z, dim });   // 全滅的燈不放點光源
   });
+  if (panels.instanceColor) panels.instanceColor.needsUpdate = true;
   mazeGroup.add(panels);
   // 少數獨立閃爍燈
   for (let i = 0; i < 16; i++) {
@@ -390,7 +425,7 @@ function generateMaze(seed, cfg) {
       new THREE.MeshBasicMaterial({ color:cfg.panel }));
     mesh.position.set(p[0], WALL_H - 0.09, p[1]);
     mazeGroup.add(mesh);
-    flickerPanels.push({ mesh, phase:rng() * 100 });
+    flickerPanels.push({ mesh, phase:rng() * 100, state:1, next:0, base:new THREE.Color(cfg.panel).multiplyScalar(1.55) });
   }
   // Level 1 混凝土柱子 / Level 2 管線（固定格局的一部分，種子決定位置）
   if (cfg.pillars) {
@@ -637,8 +672,10 @@ function buildBlockage(kind, cfg) {
       stain.scale.y = 1.6; g.add(stain);
     }
     const puddle = new THREE.Mesh(new THREE.CircleGeometry(1.9, 18),
-      new THREE.MeshStandardMaterial({ color:0x2a3438, roughness:0.08, metalness:0.35,
-        transparent:true, opacity:0.92 }));
+      new THREE.MeshPhysicalMaterial({ color:0x39434a, roughness:0.05, metalness:0.1,
+        clearcoat:1, clearcoatRoughness:0.08, envMapIntensity:1.4,
+        emissive:0x2a2410, emissiveIntensity:0.55,
+        transparent:true, opacity:0.94 }));   // 積水反光：低粗糙＋清漆層映出燈光
     puddle.rotation.x = -Math.PI / 2;
     puddle.position.set(0, 0.03, 0.75); puddle.scale.y = 0.55; g.add(puddle);
     box(2.6, 0.5, 0.5, M(0x5a5e52, 1), -0.5, 0.25, 0.15, 0, 0.12, 0.04);    // 泡爛的雜物
@@ -1939,16 +1976,30 @@ function showMemory() {
 
 /* ---------------- 主迴圈 ---------------- */
 const clock = new THREE.Clock();
+let frameAcc = 0, frameN = 0;
 let menuT = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   G.time += dt;
-  // 閃爍燈
+  // 閃爍燈：螢光燈嗡鳴式明暗＋偶發熄滅重啟（狀態機，非固定正弦）
   for (const f of flickerPanels) {
-    const n = Math.sin(G.time * 31 + f.phase) * Math.sin(G.time * 7.3 + f.phase * 2);
-    f.mesh.material.color.setScalar(n > 0.55 ? 0.25 : 1).multiply(
-      new THREE.Color(0xfff6cf));
+    if (G.time > f.next) {
+      const r = Math.random();
+      f.state = r < 0.12 ? 0.05 : r < 0.3 ? 0.45 + Math.random() * 0.3 : 1;
+      f.next = G.time + (f.state < 0.2 ? 0.05 + Math.random() * 0.5
+        : 0.4 + Math.random() * 2.4);
+    }
+    const hum = 0.94 + 0.06 * Math.sin(G.time * 47 + f.phase)
+      + 0.03 * Math.sin(G.time * 113 + f.phase * 3);
+    f.mesh.material.color.copy(f.base).multiplyScalar(f.state * hum);
+  }
+  // 自動降級：持續低幀率時降解析度（不改畫質設定本身）
+  frameAcc += dt; frameN++;
+  if (frameN >= 90) {
+    const avg = frameAcc / frameN; frameAcc = 0; frameN = 0;
+    if (avg > 0.026 && autoDprScale > 0.65) { autoDprScale *= 0.85; applyQuality(); }
+    else if (avg < 0.014 && autoDprScale < 1) { autoDprScale = Math.min(1, autoDprScale * 1.12); applyQuality(); }
   }
   if (G.state === 'playing' || (G.state === 'paused' && MP.active)) updateGame(dt);
   else if (G.state !== 'paused' && G.state !== 'dead') updateMenuCamera(dt);
@@ -1979,7 +2030,8 @@ function placePoolLights(center) {
     .sort((a, b) => a.d - b.d).slice(0, poolLights.length);
   sorted.forEach(({ p }, i) => {
     poolLights[i].position.set(p.x, WALL_H - 0.35, p.z);
-    poolLights[i].intensity = 19 + Math.sin(G.time * 47 + i * 9) * 1.1;
+    poolLights[i].intensity = (19 + Math.sin(G.time * 47 + i * 9) * 0.8
+      + Math.sin(G.time * 7.7 + i * 3.1) * 1.4) * (p.dim || 1);
   });
 }
 function alertEnemies(x, z, radius) {
@@ -2718,6 +2770,7 @@ function renderSettings() {
   $('out-fov').textContent = settings.fov;
   $('set-quality').value = settings.quality;
   $('set-inverty').checked = settings.invertY;
+  const pf = $('set-postfx'); if (pf) pf.checked = settings.postfx;
 }
 function bindSettings() {
   const on = (id, fn) => $(id).addEventListener('input', e => { fn(e.target); saveSettings(); renderSettings(); });
@@ -2728,6 +2781,7 @@ function bindSettings() {
   on('set-fov', t => { settings.fov = +t.value; onResize(); });
   on('set-quality', t => { settings.quality = t.value; applyQuality(); });
   on('set-inverty', t => settings.invertY = t.checked);
+  if ($('set-postfx')) on('set-postfx', t => { settings.postfx = t.checked; applyQuality(); });
   $('btn-clear-fog').onclick = () => {
     if (confirm('確定要清除所有層級的地圖探索紀錄嗎？迷霧會回到未探索狀態。')) {
       clearFogRecord();
