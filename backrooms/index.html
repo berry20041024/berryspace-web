@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>後室 Level 0 — 黃色房間探索</title>
 <meta name="description" content="3D 第一人稱探索：在後室 Level 0 的黃色房間迷宮中收集記憶碎片、躲避實體，找到出口。">
-<link rel="stylesheet" href="style.css?v=20261227a">
+<link rel="stylesheet" href="style.css?v=20261227b">
 </head>
 <body>
 <canvas id="game-canvas"></canvas>
-<div id="vignette"></div>
 <div id="grade-overlay"></div>
 <div id="grain-overlay"></div>
+<div id="vignette"></div>
+<div id="entity-overlay"></div>
 <div id="damage-flash"></div>
 <div id="flicker-overlay"></div>
 <div id="sanity-overlay"></div>
@@ -132,7 +133,7 @@
         <option value="medium">中</option>
         <option value="high">高</option>
       </select></label>
-    <label class="setting-row"><span>光影特效（顆粒／色調）</span>
+    <label class="setting-row"><span>光影特效</span>
       <input type="checkbox" id="set-postfx"></label>
     <label class="setting-row"><span>反轉 Y 軸</span>
       <input type="checkbox" id="set-inverty"></label>
@@ -226,7 +227,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="textures.js?v=20261227a"></script>
-<script src="script.js?v=20261227a"></script>
+<script src="textures.js?v=20261227b"></script>
+<script src="script.js?v=20261227b"></script>
 </body>
 </html>

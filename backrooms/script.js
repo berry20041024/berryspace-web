@@ -246,15 +246,190 @@ const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 120);
 scene.add(camera);
 
 let autoDprScale = 1;   // 自動降級：幀率不足時逐步降低解析度保流暢
+const FX = {
+  enabled: true,
+  exposureBase: 1.18,
+  exposureCur: 1.18,
+  entityNear: 0,
+  sanityLow: 0,
+  exitActive: 0,
+  poolSlots: [],
+  puddleMats: [],
+  pmrem: null,
+  envRT: null,
+  envLevelId: null,
+  uniforms: {
+    uFxEnabled:     { value: 1.0 },
+    uFxTime:        { value: 0.0 },
+    uFxFogFarColor: { value: new THREE.Color(0x2c2b0e) },
+    uFxSanityLow:   { value: 0.0 },
+    uFxEntityNear:  { value: 0.0 },
+    uFxExitPos:     { value: new THREE.Vector3(0, 0, 0) },
+    uFxExitActive:  { value: 0.0 }
+  }
+};
+function isFxOn() { return settings.postfx && settings.quality !== 'low'; }
+function applyLevelGradeCSS(cfg) {
+  const root = document.documentElement.style;
+  if (cfg.id === '1') {
+    root.setProperty('--grade-top', 'rgba(130,152,168,.09)');
+    root.setProperty('--grade-bot', 'rgba(14,22,28,.16)');
+  } else if (cfg.id === '2') {
+    root.setProperty('--grade-top', 'rgba(155,105,58,.09)');
+    root.setProperty('--grade-bot', 'rgba(26,14,8,.18)');
+  } else if (cfg.id === '13') {
+    root.setProperty('--grade-top', 'rgba(110,165,112,.09)');
+    root.setProperty('--grade-bot', 'rgba(12,30,18,.15)');
+  } else if (cfg.id === '27') {
+    root.setProperty('--grade-top', 'rgba(152,112,62,.09)');
+    root.setProperty('--grade-bot', 'rgba(28,16,8,.17)');
+  } else if (cfg.id === 'manila') {
+    root.setProperty('--grade-top', 'rgba(165,124,68,.08)');
+    root.setProperty('--grade-bot', 'rgba(34,20,10,.14)');
+  } else {
+    // Level 0 黃綠色調：近暖黃燈、遠處微病態橄欖綠
+    root.setProperty('--grade-top', 'rgba(138,132,26,.09)');
+    root.setProperty('--grade-bot', 'rgba(22,36,12,.16)');
+  }
+}
+function levelFogFarColor(cfg) {
+  const map = { '0':0x2b2c0d, '1':0x0d1519, '2':0x140b07, 'manila':0x2a1a0b, '27':0x170d06, '13':0x0d1f14 };
+  return map[cfg.id] !== undefined ? map[cfg.id] : cfg.fog;
+}
+function buildRoomEnvMap(cfg) {
+  if (typeof THREE.PMREMGenerator === 'undefined') return null;
+  if (!FX.pmrem) FX.pmrem = new THREE.PMREMGenerator(renderer);
+  const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+  const g = c.getContext('2d');
+  const sky = new THREE.Color(cfg.hemiSky);
+  const wall = new THREE.Color(cfg.wallTint).multiply(new THREE.Color(cfg.hemiSky));
+  const floor = new THREE.Color(cfg.hemiGround);
+  const panel = new THREE.Color(cfg.panel);
+  const css = (col, m, a) => {
+    const r = Math.min(255, Math.round(col.r * 255 * m));
+    const gr = Math.min(255, Math.round(col.g * 255 * m));
+    const b = Math.min(255, Math.round(col.b * 255 * m));
+    return a === undefined ? `rgb(${r},${gr},${b})` : `rgba(${r},${gr},${b},${a})`;
+  };
+  // 室內環境垂直漸層：天花板 → 牆面 → 潮濕地毯
+  const grad = g.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0.00, css(sky, 0.36));
+  grad.addColorStop(0.32, css(sky, 0.24));
+  grad.addColorStop(0.42, css(wall, 0.42));
+  grad.addColorStop(0.55, css(wall, 0.34));
+  grad.addColorStop(0.68, css(floor, 0.65));
+  grad.addColorStop(1.00, css(floor, 0.40));
+  g.fillStyle = grad; g.fillRect(0, 0, 128, 64);
+  // 牆角暗帯（營造空間轉折反射）
+  for (let i = 0; i < 4; i++) {
+    const x = i * 32;
+    const vg = g.createLinearGradient(x, 0, x + 10, 0);
+    vg.addColorStop(0, 'rgba(0,0,0,0.32)'); vg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = vg; g.fillRect(x, 20, 10, 26);
+  }
+  // 天花板日光燈管條帶（供積水清漆、槍身金屬、鐵捲門、管線映出燈管反光）
+  const stripY = [6, 15];
+  for (const sy of stripY) {
+    for (let sx = 6; sx < 126; sx += 28) {
+      const hg = g.createRadialGradient(sx + 8, sy + 2, 1, sx + 8, sy + 2, 11);
+      hg.addColorStop(0, css(panel, 1.0, 0.98));
+      hg.addColorStop(0.45, css(panel, 0.85, 0.55));
+      hg.addColorStop(1, css(panel, 0.5, 0));
+      g.fillStyle = hg; g.fillRect(sx - 4, sy - 4, 24, 12);
+      g.fillStyle = '#fffdf2'; g.fillRect(sx + 1, sy, 14, 3);
+    }
+  }
+  const eq = new THREE.CanvasTexture(c);
+  eq.mapping = THREE.EquirectangularReflectionMapping;
+  eq.colorSpace = THREE.SRGBColorSpace;
+  eq.needsUpdate = true;
+  if (FX.envRT) { FX.envRT.dispose(); FX.envRT = null; }
+  FX.envRT = FX.pmrem.fromEquirectangular(eq);
+  eq.dispose();
+  FX.envLevelId = cfg.id;
+  return FX.envRT.texture;
+}
+function applyLightingCalibration(cfg) {
+  cfg = cfg || levelCfg();
+  const fx = isFxOn();
+  // 光比校準：開啟光影特效時壓低無遮蔽環境填光，讓日光燈光池與暗區對比立體
+  hemiLight.color.setHex(cfg.hemiSky);
+  hemiLight.groundColor.setHex(cfg.hemiGround);
+  hemiLight.intensity = fx ? cfg.hemiI * 0.62 : cfg.hemiI;
+  ambLight.color.setHex(cfg.amb);
+  ambLight.intensity = fx ? cfg.ambI * 0.36 : cfg.ambI;
+  scene.fog.color.setHex(cfg.fog);
+  scene.fog.density = cfg.fogD * (fx ? 1.22 : 1.18);
+  {
+    const fh = levelFogFarColor(cfg);
+    FX.uniforms.uFxFogFarColor.value.setRGB(
+      ((fh >> 16) & 255) / 255, ((fh >> 8) & 255) / 255, (fh & 255) / 255,
+      THREE.LinearSRGBColorSpace
+    );
+  }
+  applyLevelGradeCSS(cfg);
+  // 手電筒：物理平方反比衰減（fx 開啟）或原版相容
+  const flStrong = loadout.gear === 'flashlight';
+  if (fx) {
+    flashlight.color.setHex(0xfff3d4);
+    flashlight.decay = 2.0;
+    flashlight.penumbra = 0.58;
+    flashlight.angle = flStrong ? 0.56 : 0.48;
+    flashlight.distance = flStrong ? 44 : 28;
+    flashlight.intensity = flStrong ? 96 : 44;
+  } else {
+    flashlight.color.setHex(0xfff6d8);
+    flashlight.decay = 1.2;
+    flashlight.penumbra = 0.45;
+    flashlight.angle = 0.55;
+    flashlight.distance = flStrong ? 42 : 26;
+    flashlight.intensity = flStrong ? 60 : 22;
+  }
+  for (const p of poolLights) {
+    p.color.setHex(fx ? cfg.panel : 0xfff0b8);
+    p.decay = fx ? 2.0 : 1.8;
+    p.distance = fx ? 26 : 24;
+  }
+  if (typeof updatePuddleMaterialsFx === 'function') updatePuddleMaterialsFx(fx);
+  if (fx) {
+    if (!FX.envRT || FX.envLevelId !== cfg.id) buildRoomEnvMap(cfg);
+    scene.environment = FX.envRT ? FX.envRT.texture : null;
+  } else {
+    scene.environment = null;
+  }
+}
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   const cap = settings.quality === 'low' ? 1 : settings.quality === 'high' ? 2 : 1.5;
   renderer.setPixelRatio(Math.max(0.6, Math.min(dpr, cap) * autoDprScale));
-  renderer.shadowMap.enabled = settings.quality === 'high';
-  const fx = settings.postfx && settings.quality !== 'low';
-  for (const id of ['grain-overlay','grade-overlay']) {
+  renderer.shadowMap.enabled = false;   // 使用接觸陰影盤＋著色器 AO，避免無投射器的無效 shadow map 開銷
+  const fx = isFxOn();
+  FX.enabled = fx;
+  FX.uniforms.uFxEnabled.value = fx ? 1.0 : 0.0;
+  document.body.classList.toggle('fx-off', !fx);
+  for (const id of ['grain-overlay','grade-overlay','entity-overlay']) {
     const el = $(id); if (el) el.style.display = fx ? '' : 'none';
   }
+  if (!fx) {
+    FX.exposureCur = FX.exposureBase;
+    renderer.toneMappingExposure = FX.exposureBase;
+    const vig = document.documentElement.style;
+    vig.removeProperty('--vig-inner'); vig.removeProperty('--vig-mid'); vig.removeProperty('--vig-outer');
+  }
+  if (typeof fogHaloGroup !== 'undefined' && fogHaloGroup) fogHaloGroup.visible = fx;
+  if (typeof dustPoints !== 'undefined' && dustPoints) dustPoints.visible = fx;
+  if (typeof fixtureFrameRef !== 'undefined' && fixtureFrameRef) fixtureFrameRef.visible = fx;
+  if (typeof contactShadowMat !== 'undefined' && contactShadowMat) contactShadowMat.visible = fx;
+  if (!fx) {
+    FX.uniforms.uFxEntityNear.value = 0;
+    FX.uniforms.uFxSanityLow.value = 0;
+    FX.uniforms.uFxExitActive.value = 0;
+    const entOv = $('entity-overlay'); if (entOv) entOv.style.opacity = 0;
+    const sanOv = $('sanity-overlay'); if (sanOv) sanOv.style.transform = '';
+    if (typeof poolLightT !== 'undefined') poolLightT = 0;
+  }
+  if (typeof applyLightingCalibration === 'function' && typeof hemiLight !== 'undefined')
+    applyLightingCalibration(levelCfg());
   onResize();
 }
 function onResize() {
@@ -275,29 +450,257 @@ function loadTex(url, rx, ry) {
   return t;
 }
 const CELL = 5.2, GRID = 88, WALL_H = 4.6;   // 88×88 格 ≈ 458m 見方，沿邊步行繞路 ≥2 分鐘（模擬驗證）   // 大格子 + 高天花板：大房間感
-const wallTex = loadTex(window.BACKROOM_TEX.wallpaper, 2.6, 2.3);
-const carpetTex = loadTex(window.BACKROOM_TEX.carpet, GRID, GRID);
-const ceilTex = loadTex(window.BACKROOM_TEX.ceiling, GRID, GRID);
-function noiseRoughTex(base, spread, rx, ry) {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d'), img = g.createImageData(128, 128);
-  let seed = 1234567;
-  for (let i = 0; i < img.data.length; i += 4) {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    const v = Math.max(0, Math.min(255, base + ((seed >> 8) % spread) - spread / 2));
-    img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
+const wallTex = loadTex((window.BACKROOM_TEX && window.BACKROOM_TEX.wallpaper) || 'assets/wallpaper.jpg', 2.6, 2.3);
+const carpetTex = loadTex((window.BACKROOM_TEX && window.BACKROOM_TEX.carpet) || 'assets/carpet.jpg', GRID, GRID);
+const ceilTex = loadTex((window.BACKROOM_TEX && window.BACKROOM_TEX.ceiling) || 'assets/ceiling.jpg', GRID, GRID);
+/* 程式生成可平鋪多倍頻平滑值雜訊貼圖（取代白雜訊，避免遠距離閃爍並呈現真實潮濕/磨損紋理） */
+function smoothNoiseRoughTex(size, base, spread, rx, ry, streakY, seedInit) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size);
+  const hash = (ix, iy, p) => {
+    const wx = ((ix % p) + p) % p, wy = ((iy % p) + p) % p;
+    let n = (wx * 374761393 + wy * 668265263 + (seedInit || 1337) * 1442695041) | 0;
+    n = (n ^ (n >>> 13)) * 1274126177;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const vnoise = (u, v, px, py) => {
+    const x = u * px, y = v * py;
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const fx = x - x0, fy = y - y0;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const a = hash(x0, y0, px), b = hash(x0 + 1, y0, px);
+    const c1 = hash(x0, y0 + 1, px), d = hash(x0 + 1, y0 + 1, px);
+    return (a + (b - a) * sx) + ((c1 + (d - c1) * sx) - (a + (b - a) * sx)) * sy;
+  };
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const syScale = streakY ? 2 : 1;
+      let n = vnoise(u, v, 4 * syScale, 4) * 0.52
+            + vnoise(u, v, 8 * syScale, 8) * 0.28
+            + vnoise(u, v, 16 * syScale, 16) * 0.14
+            + vnoise(u, v, 32 * syScale, 32) * 0.06;
+      const val = clamp(Math.round(base + (n - 0.5) * spread * 1.9), 0, 255);
+      const i = (y * size + x) * 4;
+      img.data[i] = img.data[i+1] = img.data[i+2] = val; img.data[i+3] = 255;
+    }
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
   return t;
 }
-const wallMat = new THREE.MeshStandardMaterial({ map:wallTex, roughness:0.9,
-  roughnessMap:noiseRoughTex(215, 70, 2.6, 2.3) });
-const floorMat = new THREE.MeshStandardMaterial({ map:carpetTex, roughness:0.96,
-  roughnessMap:noiseRoughTex(235, 50, GRID, GRID) });
-const ceilMat = new THREE.MeshStandardMaterial({ map:ceilTex, roughness:0.92,
-  roughnessMap:noiseRoughTex(220, 60, GRID, GRID) });
+/* 程式生成積水漣漪法線貼圖（純解析正弦波，無外部/GPL 素材） */
+function makePuddleNormalTex(size) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size);
+  const H = (u, v) => {
+    const a = u * Math.PI * 2, b = v * Math.PI * 2;
+    return Math.sin(a * 2 + b * 1) * 0.42
+         + Math.cos(a * 3 - b * 2) * 0.30
+         + Math.sin(a * 5 + b * 4) * 0.18
+         + Math.cos(a * 7 - b * 6) * 0.10;
+  };
+  const eps = 1 / size, str = 0.085;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = x / size, v = y / size;
+    const dx = (H(u + eps, v) - H(u - eps, v)) * str;
+    const dy = (H(u, v + eps) - H(u, v - eps)) * str;
+    const inv = 1 / Math.hypot(dx, dy, 1);
+    const i = (y * size + x) * 4;
+    img.data[i]     = Math.round(((-dx * inv) * 0.5 + 0.5) * 255);
+    img.data[i + 1] = Math.round(((-dy * inv) * 0.5 + 0.5) * 255);
+    img.data[i + 2] = Math.round(((inv) * 0.5 + 0.5) * 255);
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2.2, 1.4);
+  return t;
+}
+function makeSoftRadialTex(innerRGBA, midRGBA, outerRGBA, size) {
+  const c = document.createElement('canvas'); c.width = c.height = size || 64;
+  const g = c.getContext('2d'), half = c.width / 2;
+  const gr = g.createRadialGradient(half, half, 0, half, half, half);
+  gr.addColorStop(0, innerRGBA);
+  gr.addColorStop(0.42, midRGBA);
+  gr.addColorStop(1, outerRGBA);
+  g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
+  return new THREE.CanvasTexture(c);
+}
+const puddleNormalTex = makePuddleNormalTex(128);
+const contactShadowTex = makeSoftRadialTex('rgba(8,5,0,0.68)', 'rgba(8,5,0,0.28)', 'rgba(8,5,0,0)', 64);
+const haloTex = makeSoftRadialTex('rgba(255,252,232,0.58)', 'rgba(255,246,204,0.18)', 'rgba(255,240,180,0)', 64);
+const dustTex = makeSoftRadialTex('rgba(255,250,224,0.9)', 'rgba(255,242,196,0.35)', 'rgba(255,240,180,0)', 32);
+const contactShadowMat = new THREE.MeshBasicMaterial({
+  map: contactShadowTex, transparent: true, opacity: 0.72, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2
+});
+const contactShadowGeo = new THREE.PlaneGeometry(1.15, 1.15);
+contactShadowGeo.rotateX(-Math.PI / 2);
+
+/* 統一注入輕量 GLSL 著色器：牆角/地板/天花板 AO、潮濕牆面反光、地毯水漬高光、距離色偏、低理智/實體氛圍 */
+function patchSurfaceMaterial(mat, kind) {
+  mat.customProgramCacheKey = () => 'backrooms-fx-' + kind;
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, FX.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vFxWorldPos;
+varying vec3 vFxLocalPos;`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+vec4 fxWp = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  fxWp = instanceMatrix * fxWp;
+#endif
+fxWp = modelMatrix * fxWp;
+vFxWorldPos = fxWp.xyz;
+vFxLocalPos = position;`);
+
+    const fragCommon = `#include <common>
+uniform float uFxEnabled;
+uniform float uFxTime;
+uniform vec3 uFxFogFarColor;
+uniform float uFxSanityLow;
+uniform float uFxEntityNear;
+uniform vec3 uFxExitPos;
+uniform float uFxExitActive;
+varying vec3 vFxWorldPos;
+varying vec3 vFxLocalPos;
+float fxHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float fxNoise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = fxHash2(i), b = fxHash2(i + vec2(1.0, 0.0));
+  float c = fxHash2(i + vec2(0.0, 1.0)), d = fxHash2(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}`;
+
+    let mapPatch = '#include <map_fragment>';
+    let roughPatch = '#include <roughnessmap_fragment>';
+    if (kind === 'wall') {
+      mapPatch += `
+if ( uFxEnabled > 0.5 ) {
+  float h = clamp( vFxWorldPos.y / ${WALL_H.toFixed(2)}, 0.0, 1.0 );
+  // 牆腳接觸遮蔽 + 天花板交界陰影 + 牆段垂直邊緣轉角 AO
+  float botAo = smoothstep( 0.0, 0.16, h );
+  float topAo = smoothstep( 1.0, 0.80, h );
+  float edgeX = abs( vFxLocalPos.x ) / ${((CELL + 0.3) * 0.5).toFixed(3)};
+  float cornerAo = 1.0 - smoothstep( 0.72, 1.0, edgeX ) * 0.24;
+  float ao = mix( 0.50, 1.0, botAo ) * mix( 0.62, 1.0, topAo ) * cornerAo;
+  // 牆底上升潮氣水痕（連續世界座標場）
+  float dampN = fxNoise2( vec2( vFxWorldPos.x * 0.38 + vFxWorldPos.z * 0.38, vFxWorldPos.y * 0.25 ) );
+  float dampMask = smoothstep( 0.44, 0.82, dampN ) * ( 1.0 - smoothstep( 0.06, 0.54, h ) );
+  // 踢腳接觸微棕暗色
+  vec3 aoTint = mix( vec3( 0.78, 0.69, 0.52 ), vec3( 1.0 ), smoothstep( 0.0, 0.14, h ) );
+  diffuseColor.rgb *= ao * aoTint * ( 1.0 - dampMask * 0.28 );
+}`;
+      roughPatch += `
+if ( uFxEnabled > 0.5 ) {
+  float hR = clamp( vFxWorldPos.y / ${WALL_H.toFixed(2)}, 0.0, 1.0 );
+  float dampRN = fxNoise2( vec2( vFxWorldPos.x * 0.38 + vFxWorldPos.z * 0.38, vFxWorldPos.y * 0.25 ) );
+  float dampR = smoothstep( 0.44, 0.82, dampRN ) * ( 1.0 - smoothstep( 0.06, 0.54, hR ) );
+  roughnessFactor = mix( roughnessFactor, 0.26, dampR * 0.88 );
+}`;
+    } else if (kind === 'floor') {
+      mapPatch += `
+if ( uFxEnabled > 0.5 ) {
+  // 大尺度潮濕地毯斑塊 + 接近出口的微弱暖光彈跳
+  float wp1 = fxNoise2( vFxWorldPos.xz * 0.16 );
+  float wp2 = fxNoise2( vFxWorldPos.xz * 0.47 + 13.7 );
+  float wet = smoothstep( 0.50, 0.84, wp1 * 0.7 + wp2 * 0.3 );
+  float macro = 0.88 + 0.18 * fxNoise2( vFxWorldPos.xz * 0.09 + 5.1 );
+  diffuseColor.rgb *= macro * ( 1.0 - wet * 0.22 );
+  // 輕微格線接縫接觸陰影（靠牆處更紮實）
+  vec2 gc = abs( fract( ( vFxWorldPos.xz + ${(GRID * CELL * 0.5).toFixed(2)} ) / ${CELL.toFixed(2)} ) - 0.5 );
+  float gEdge = max( gc.x, gc.y );
+  float wallProximity = 1.0 - smoothstep( 0.38, 0.50, gEdge ) * 0.16;
+  diffuseColor.rgb *= wallProximity;
+}`;
+      roughPatch += `
+if ( uFxEnabled > 0.5 ) {
+  float wr1 = fxNoise2( vFxWorldPos.xz * 0.16 );
+  float wr2 = fxNoise2( vFxWorldPos.xz * 0.47 + 13.7 );
+  float wetR = smoothstep( 0.50, 0.84, wr1 * 0.7 + wr2 * 0.3 );
+  roughnessFactor = mix( roughnessFactor, 0.34, wetR * 0.82 );
+}`;
+    } else if (kind === 'ceil') {
+      mapPatch += `
+if ( uFxEnabled > 0.5 ) {
+  float st = fxNoise2( vFxWorldPos.xz * 0.14 + 31.4 );
+  float stain = smoothstep( 0.62, 0.90, st );
+  diffuseColor.rgb *= mix( 1.0, 0.78, stain );
+  // 靠格邊（接近牆頂）柔和暗角遮蔽
+  vec2 cc = abs( fract( ( vFxWorldPos.xz + ${(GRID * CELL * 0.5).toFixed(2)} ) / ${CELL.toFixed(2)} ) - 0.5 );
+  float cEdge = max( cc.x, cc.y );
+  diffuseColor.rgb *= 1.0 - smoothstep( 0.38, 0.50, cEdge ) * 0.22;
+}`;
+      roughPatch += `
+if ( uFxEnabled > 0.5 ) {
+  float stR = smoothstep( 0.62, 0.90, fxNoise2( vFxWorldPos.xz * 0.14 + 31.4 ) );
+  roughnessFactor = mix( roughnessFactor, 0.58, stR * 0.5 );
+}`;
+    }
+
+    const endOpaquePatch = `if ( uFxEnabled > 0.5 && uFxExitActive > 0.01 ) {
+  float exD = length( vFxWorldPos.xz - uFxExitPos.xz );
+  float exGlow = exp( -exD * 0.11 ) * uFxExitActive * ( 0.85 + 0.15 * sin( uFxTime * 2.8 ) );
+  outgoingLight += vec3( 0.24, 0.19, 0.07 ) * exGlow;
+}
+#include <opaque_fragment>`;
+
+    const endFogPatch = `#include <fog_fragment>
+if ( uFxEnabled > 0.5 ) {
+  #ifdef USE_FOG
+    float fxFd = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    // 距離色偏：遠處走廊霧氣微偏橄欖/冷灰病態色調，強化景深層次
+    float fxShift = smoothstep( 0.14, 0.92, fxFd );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, uFxFogFarColor, fxShift * 0.42 );
+  #endif
+  // 實體接近：輕微冷暗壓迫感
+  if ( uFxEntityNear > 0.01 ) {
+    float lumE = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( lumE * 0.86, lumE * 0.96, lumE * 0.84 ), uFxEntityNear * 0.30 );
+  }
+  // 理智低落：去飽和 + 緩慢呼吸的病態色偏
+  if ( uFxSanityLow > 0.01 ) {
+    float lumS = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+    float pulseS = 0.72 + 0.28 * sin( uFxTime * 2.1 );
+    vec3 sick = vec3( lumS * 0.94, lumS * 0.80, lumS * 1.06 );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, sick, uFxSanityLow * 0.42 * pulseS );
+  }
+}`;
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', fragCommon)
+      .replace('#include <map_fragment>', mapPatch)
+      .replace('#include <roughnessmap_fragment>', roughPatch)
+      .replace('#include <opaque_fragment>', endOpaquePatch)
+      .replace('#include <fog_fragment>', endFogPatch);
+  };
+}
+
+const wallBumpTex = smoothNoiseRoughTex(128, 128, 70, 2.6, 2.3, true, 901);
+const wallMat = new THREE.MeshStandardMaterial({
+  map:wallTex, roughness:0.86,
+  roughnessMap:smoothNoiseRoughTex(128, 205, 86, 2.6, 2.3, true, 101),
+  bumpMap:wallBumpTex, bumpScale:0.025,
+  envMapIntensity:0.55
+});
+const floorMat = new THREE.MeshStandardMaterial({
+  map:carpetTex, roughness:0.95,
+  roughnessMap:smoothNoiseRoughTex(128, 224, 72, GRID, GRID, false, 202),
+  bumpMap:smoothNoiseRoughTex(128, 128, 60, GRID, GRID, false, 303), bumpScale:0.018,
+  envMapIntensity:0.42
+});
+const ceilMat = new THREE.MeshStandardMaterial({
+  map:ceilTex, roughness:0.92,
+  roughnessMap:smoothNoiseRoughTex(128, 212, 68, GRID, GRID, false, 404),
+  envMapIntensity:0.30
+});
+patchSurfaceMaterial(wallMat, 'wall');
+patchSurfaceMaterial(floorMat, 'floor');
+patchSurfaceMaterial(ceilMat, 'ceil');
 
 const hemiLight = new THREE.HemisphereLight(0xfff2c0, 0x4a3a10, 0.85);
 scene.add(hemiLight);
@@ -305,14 +708,81 @@ const ambLight = new THREE.AmbientLight(0xffe9a8, 0.35);
 scene.add(ambLight);
 const poolLights = [];
 for (let i = 0; i < 6; i++) {
-  const p = new THREE.PointLight(0xfff0b8, 20, 24, 1.8);
+  const p = new THREE.PointLight(0xfff0b8, 26, 26, 2.0);
   scene.add(p); poolLights.push(p);
+  FX.poolSlots.push({ panelIdx:-1, curX:0, curZ:0, targetX:0, targetZ:0, curI:0, targetI:0, dim:1, flicker:1 });
 }
-const flashlight = new THREE.SpotLight(0xfff6d8, 0, 30, 0.55, 0.45, 1.2);
+const flashlight = new THREE.SpotLight(0xfff3d4, 0, 28, 0.48, 0.58, 2.0);
 camera.add(flashlight);
 flashlight.position.set(0.15, -0.1, 0.1);
 flashlight.target.position.set(0, 0, -6);
 camera.add(flashlight.target);
+
+/* 輕量體積散射光暈池（僅覆蓋鏡頭附近 12 盞燈，手機零過度繪製負擔） */
+const fogHaloGroup = new THREE.Group();
+scene.add(fogHaloGroup);
+const HALO_POOL_N = 12;
+const haloDiscGeo = new THREE.PlaneGeometry(4.8, 4.8);
+haloDiscGeo.rotateX(Math.PI / 2);
+const haloConeGeo = new THREE.CylinderGeometry(1.05, 2.35, 3.0, 8, 1, true);
+const haloSlots = [];
+for (let i = 0; i < HALO_POOL_N; i++) {
+  const dm = new THREE.Mesh(haloDiscGeo, new THREE.MeshBasicMaterial({
+    map:haloTex, color:0xfff2c0, transparent:true, opacity:0.20,
+    blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide
+  }));
+  const cm = new THREE.Mesh(haloConeGeo, new THREE.MeshBasicMaterial({
+    color:0xfff0b8, transparent:true, opacity:0.032,
+    blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide
+  }));
+  // 圓錐高度垂直漸隱（vertex alpha 無法靠 BasicMaterial，用 CanvasTexture 漸層更柔順）
+  if (!haloConeGeo.userData.gradReady) {
+    const gc = document.createElement('canvas'); gc.width = 4; gc.height = 64;
+    const gg = gc.getContext('2d');
+    const lg = gg.createLinearGradient(0, 0, 0, 64);
+    lg.addColorStop(0, 'rgba(255,250,224,0.85)');
+    lg.addColorStop(0.55, 'rgba(255,244,196,0.28)');
+    lg.addColorStop(1, 'rgba(255,240,180,0)');
+    gg.fillStyle = lg; gg.fillRect(0, 0, 4, 64);
+    haloConeGeo.userData.gradTex = new THREE.CanvasTexture(gc);
+    haloConeGeo.userData.gradReady = true;
+  }
+  cm.material.map = haloConeGeo.userData.gradTex;
+  dm.visible = cm.visible = false;
+  fogHaloGroup.add(dm); fogHaloGroup.add(cm);
+  haloSlots.push({ disc:dm, cone:cm, x:0, z:0, dim:0, alpha:0 });
+}
+
+/* 輕量懸浮塵埃（150 顆，環繞攝影機捲繞，提升空氣霧感） */
+const DUST_N = 150, DUST_BOX = 22, DUST_H = 4.0;
+const dustPosArr = new Float32Array(DUST_N * 3);
+const dustSeed = [];
+for (let i = 0; i < DUST_N; i++) {
+  dustPosArr[i * 3]     = (Math.random() - 0.5) * DUST_BOX;
+  dustPosArr[i * 3 + 1] = 0.25 + Math.random() * DUST_H;
+  dustPosArr[i * 3 + 2] = (Math.random() - 0.5) * DUST_BOX;
+  dustSeed.push({ vx:rand(-0.18, 0.18), vy:rand(-0.07, 0.09), vz:rand(-0.18, 0.18), ph:rand(0, 6.28) });
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPosArr, 3));
+const dustMat = new THREE.PointsMaterial({
+  map:dustTex, color:0xfff2c0, size:0.11, transparent:true, opacity:0.30,
+  blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true
+});
+const dustPoints = new THREE.Points(dustGeo, dustMat);
+dustPoints.frustumCulled = false;
+scene.add(dustPoints);
+let fixtureFrameRef = null;
+function updatePuddleMaterialsFx(fx) {
+  for (const pm of FX.puddleMats) {
+    pm.normalMap = fx ? puddleNormalTex : null;
+    pm.envMapIntensity = fx ? 1.85 : 1.0;
+    pm.clearcoat = fx ? 1.0 : 0.4;
+    pm.clearcoatRoughness = fx ? 0.03 : 0.15;
+    pm.emissiveIntensity = fx ? 0.08 : 0.55;
+    pm.needsUpdate = true;
+  }
+}
 
 /* ---------------- 迷宮生成 ---------------- */
 let mazeGroup = null, wallBoxes = [], propBoxes = [], lightPanels = [], flickerPanels = [], wallSegs = [], mazeWalls = null;
@@ -320,14 +790,16 @@ let blockedSegs = new Set(), blockedCells = new Set();  // 封堵區（固定格
 function generateMaze(seed, cfg) {
   cfg = cfg || LEVELS['0'];
   rng = mulberry32(seed || 12345);
-  // 層級氛圍：背景/霧/材質色調/燈光
+  // 層級氛圍：背景/霧/材質色調/燈光/PMREM 環境反射
   scene.background.setHex(cfg.bg);
-  scene.fog.color.setHex(cfg.fog); scene.fog.density = cfg.fogD * 1.18;
   wallMat.color.setHex(cfg.wallTint); floorMat.color.setHex(cfg.floorTint);
   ceilMat.color.setHex(cfg.ceilTint);
-  hemiLight.color.setHex(cfg.hemiSky); hemiLight.groundColor.setHex(cfg.hemiGround);
-  hemiLight.intensity = cfg.hemiI;
-  ambLight.color.setHex(cfg.amb); ambLight.intensity = cfg.ambI;
+  FX.puddleMats = [];
+  FX.poolSlots.forEach(sl => { sl.panelIdx = -1; sl.curI = 0; sl.targetI = 0; });
+  haloSlots.forEach(sl => { sl.disc.visible = sl.cone.visible = false; sl.alpha = 0;
+    sl.disc.material.color.setHex(cfg.panel); sl.cone.material.color.setHex(cfg.panel); });
+  dustMat.color.setHex(cfg.panel);
+  applyLightingCalibration(cfg);
   if (mazeGroup) { scene.remove(mazeGroup); }
   mazeGroup = new THREE.Group();
   wallBoxes = []; propBoxes = []; lightPanels = []; flickerPanels = [];
@@ -394,38 +866,60 @@ function generateMaze(seed, cfg) {
   floor.rotation.x = -Math.PI / 2; mazeGroup.add(floor);
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(GRID * CELL, GRID * CELL), ceilMat);
   ceil.rotation.x = Math.PI / 2; ceil.position.y = WALL_H; mazeGroup.add(ceil);
-  // 日光燈面板
+  // 日光燈面板 + 嵌入式深色鋁框（避免燈管像浮在天花板上的色塊）
   const panelGeo = new THREE.BoxGeometry(2.3, 0.07, 0.7);
+  const frameGeo = new THREE.BoxGeometry(2.52, 0.06, 0.90);
+  const frameMat = new THREE.MeshStandardMaterial({ color:0x3c3626, roughness:0.55, metalness:0.45 });
   const panelMat = new THREE.MeshBasicMaterial({ color:cfg.panel });
   panelMat.color.multiplyScalar(1.55);   // 超過 1 的亮度配合 ACES 形成燈管輝光感
   const spots = [];
   for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++)
     if ((x + y) % 2 === 0 && rng() < 0.62)   // 大圖降低遠處燈具密度（InstancedMesh＋霧效遮擋）
       spots.push([x * CELL - half + CELL / 2, y * CELL - half + CELL / 2]);
+  // 預先挑出 16 盞獨立閃爍燈，避免與靜態燈管重疊閃爍
+  const flickerIdxSet = new Set();
+  const flickerPicks = [];
+  for (let i = 0; i < 16 && flickerPicks.length < spots.length; i++) {
+    let pick = (rng() * spots.length) | 0;
+    let tries = 0;
+    while (flickerIdxSet.has(pick) && tries < 20) { pick = (pick + 1) % spots.length; tries++; }
+    if (!flickerIdxSet.has(pick)) { flickerIdxSet.add(pick); flickerPicks.push(pick); }
+  }
   const panels = new THREE.InstancedMesh(panelGeo, panelMat, spots.length);
+  const frames = new THREE.InstancedMesh(frameGeo, frameMat, spots.length);
+  fixtureFrameRef = frames;
+  frames.visible = isFxOn();
   const panelCol = new THREE.Color();
   spots.forEach(([x, z], i) => {
     e.set(0, (i % 2) * Math.PI / 2, 0); q.setFromEuler(e);
     v.set(x, WALL_H - 0.05, z); m.compose(v, q, s);
     panels.setMatrixAt(i, m);
+    v.set(x, WALL_H - 0.028, z); m.compose(v, q, s);
+    frames.setMatrixAt(i, m);
     // 熄滅區：以格座標雜湊出整片暗區，少數燈管全滅、部分半亮（固定格局、多人一致）
     const gx = Math.round((x + half) / CELL), gz = Math.round((z + half) / CELL);
     const zone = Math.sin(gx * 12.9898 + gz * 78.233) * 43758.5453;
     const zf = zone - Math.floor(zone);
     const dim = zf < 0.07 ? 0.04 : zf < 0.16 ? 0.45 : 1;
-    panelCol.setScalar(dim); panels.setColorAt(i, panelCol);
-    if (dim > 0.2) lightPanels.push({ x, z, dim });   // 全滅的燈不放點光源
+    // 被選為獨立閃爍燈的位置隱藏靜態燈板，由 flickerPanels 單獨接管
+    panelCol.setScalar(flickerIdxSet.has(i) ? 0 : dim); panels.setColorAt(i, panelCol);
+    if (dim > 0.2 && !flickerIdxSet.has(i)) lightPanels.push({ x, z, dim });   // 全滅的燈不放點光源
   });
   if (panels.instanceColor) panels.instanceColor.needsUpdate = true;
+  mazeGroup.add(frames);
   mazeGroup.add(panels);
-  // 少數獨立閃爍燈
-  for (let i = 0; i < 16; i++) {
-    const p = spots[(rng() * spots.length) | 0];
+  // 少數獨立閃爍燈（置入同一燈框高度，不重複疊層）
+  for (const idx of flickerPicks) {
+    const p = spots[idx];
     const mesh = new THREE.Mesh(panelGeo,
       new THREE.MeshBasicMaterial({ color:cfg.panel }));
-    mesh.position.set(p[0], WALL_H - 0.09, p[1]);
+    mesh.position.set(p[0], WALL_H - 0.052, p[1]);
+    mesh.rotation.y = (idx % 2) * Math.PI / 2;
     mazeGroup.add(mesh);
-    flickerPanels.push({ mesh, phase:rng() * 100, state:1, next:0, base:new THREE.Color(cfg.panel).multiplyScalar(1.55) });
+    const fp = { mesh, x:p[0], z:p[1], phase:rng() * 100, state:1, next:0,
+      base:new THREE.Color(cfg.panel).multiplyScalar(1.55) };
+    flickerPanels.push(fp);
+    lightPanels.push({ x:p[0], z:p[1], dim:1, flickerRef:fp });
   }
   // Level 1 混凝土柱子 / Level 2 管線（固定格局的一部分，種子決定位置）
   if (cfg.pillars) {
@@ -661,8 +1155,9 @@ function buildBlockage(kind, cfg) {
     cyl(0.3, 0.9, M(0x4a5a6a, 0.6, 0.5), 1.65, 0.45, 0.3);                  // 油桶
   } else {  // damp 積水/潮濕牆面
     const wet = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.6),
-      new THREE.MeshStandardMaterial({ color:0x3d4034, roughness:0.35,
-        transparent:true, opacity:0.88, side:THREE.DoubleSide }));
+      new THREE.MeshPhysicalMaterial({ color:0x3d4034, roughness:0.22, metalness:0.05,
+        clearcoat:0.7, clearcoatRoughness:0.18, envMapIntensity:1.15,
+        transparent:true, opacity:0.9, side:THREE.DoubleSide }));
     wet.position.set(0, 1.8, -0.05); g.add(wet);
     for (let i = 0; i < 6; i++) {                                            // 霉斑/水痕
       const stain = new THREE.Mesh(new THREE.CircleGeometry(0.35 + R() * 0.55, 10),
@@ -671,11 +1166,14 @@ function buildBlockage(kind, cfg) {
       stain.position.set((R() * 2 - 1) * 1.8, 0.5 + R() * 2.8, 0.02);
       stain.scale.y = 1.6; g.add(stain);
     }
-    const puddle = new THREE.Mesh(new THREE.CircleGeometry(1.9, 18),
-      new THREE.MeshPhysicalMaterial({ color:0x39434a, roughness:0.05, metalness:0.1,
-        clearcoat:1, clearcoatRoughness:0.08, envMapIntensity:1.4,
-        emissive:0x2a2410, emissiveIntensity:0.55,
-        transparent:true, opacity:0.94 }));   // 積水反光：低粗糙＋清漆層映出燈光
+    const puddleMat = new THREE.MeshPhysicalMaterial({ color:0x2b3438, roughness:0.04, metalness:0.12,
+      clearcoat:isFxOn() ? 1.0 : 0.4, clearcoatRoughness:isFxOn() ? 0.03 : 0.15,
+      envMapIntensity:isFxOn() ? 1.85 : 1.0,
+      normalMap:isFxOn() ? puddleNormalTex : null, normalScale:new THREE.Vector2(0.18, 0.18),
+      emissive:0x262010, emissiveIntensity:isFxOn() ? 0.08 : 0.55,
+      transparent:true, opacity:0.92 });
+    FX.puddleMats.push(puddleMat);
+    const puddle = new THREE.Mesh(new THREE.CircleGeometry(1.9, 20), puddleMat);   // 積水清漆反光＋細微波紋法線映出日光燈管
     puddle.rotation.x = -Math.PI / 2;
     puddle.position.set(0, 0.03, 0.75); puddle.scale.y = 0.55; g.add(puddle);
     box(2.6, 0.5, 0.5, M(0x5a5e52, 1), -0.5, 0.25, 0.15, 0, 0.12, 0.04);    // 泡爛的雜物
@@ -883,7 +1381,12 @@ function buildEnemyMesh(type) {
     add(new THREE.CylinderGeometry(0.05, 0.04, 1.3, 6), MAT.black, -0.48, 1.15, 0, 0, 0.35);
     add(new THREE.CylinderGeometry(0.05, 0.04, 1.3, 6), MAT.black, 0.48, 1.15, 0, 0, -0.35);
   }
-  return { group:g, parts };
+  // 接地接觸陰影盤（無須開啟昂貴 shadow map，手機上也穩穩接地）
+  const shadowDisc = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  shadowDisc.position.set(0, 0.02, 0);
+  shadowDisc.scale.setScalar(type === 'hound' ? 1.35 : 1.05);
+  g.add(shadowDisc);
+  return { group:g, parts, shadowDisc };
 }
 
 /* ---------------- 遊戲狀態 ---------------- */
@@ -1041,8 +1544,7 @@ function startGame(seed) {
   G.almond = loadout.almond + (loadout.gear === 'almond' ? 2 : 0);
   G.startTime = performance.now(); G.elapsed = 0;
   G.memoryIdx = (seed % MEMORIES.length + MEMORIES.length) % MEMORIES.length;
-  flashlight.intensity = loadout.gear === 'flashlight' ? 60 : 22;
-  flashlight.distance = loadout.gear === 'flashlight' ? 42 : 26;
+  applyLightingCalibration(LEVELS['0']);
   resetWeapons();
   loadLevel('0', true);
   G.state = 'playing';
@@ -1472,7 +1974,16 @@ function buildWorld(seed, cfg) {
     beacon.position.set(spot.x + nx * 2.2, WALL_H / 2, spot.z + nz * 2.2);
     scene.add(beacon);
     G.exitBeacon = beacon;
+    const beaconFloor = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 7.5),
+      new THREE.MeshBasicMaterial({ map:haloTex, color:0xffe49c, transparent:true, opacity:0,
+        blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide }));
+    beaconFloor.rotation.x = -Math.PI / 2;
+    beaconFloor.position.set(spot.x + nx * 2.2, 0.04, spot.z + nz * 2.2);
+    scene.add(beaconFloor);
+    G.exitFloorGlow = beaconFloor;
+    FX.uniforms.uFxExitPos.value.set(spot.x + nx * 2.0, 0, spot.z + nz * 2.0);
     G.items.push({ id:G.items.length, kind:'decor', x:beacon.position.x, z:beacon.position.z, mesh:beacon, taken:true });
+    G.items.push({ id:G.items.length, kind:'decor', x:beaconFloor.position.x, z:beaconFloor.position.z, mesh:beaconFloor, taken:true });
     const offsets = [-4.6, 0, 4.6];
     cfg.exits.forEach((target, k) => {
       const x = spot.x + tx * offsets[k], z = spot.z + tz * offsets[k];
@@ -1482,9 +1993,10 @@ function buildWorld(seed, cfg) {
       it.target = target;
       addPropBox(x, z, spot.rotY, 2.6, 0.6, 0, 3.6);
     });
-    const light = new THREE.PointLight(0xffe9a8, 18, 16, 1.8);
+    const light = new THREE.PointLight(0xffe9a8, 22, 20, 2.0);
     light.position.set(spot.x + nx * 2.5, 3.2, spot.z + nz * 2.5);
     scene.add(light);
+    G.exitLight = light;
     G.items.push({ id:G.items.length, kind:'decor', x:light.position.x, z:light.position.z, mesh:light, taken:true });
   }
   // 杏仁水 ×9、彈藥箱 ×9
@@ -1758,6 +2270,9 @@ function endGame(won, desc, gradeOverride) {
   $('hud').classList.add('hidden');
   $('touch-controls').classList.add('hidden');
   $('sanity-overlay').style.opacity = 0;
+  if ($('entity-overlay')) $('entity-overlay').style.opacity = 0;
+  FX.entityNear = 0; FX.sanityLow = 0;
+  FX.uniforms.uFxEntityNear.value = 0; FX.uniforms.uFxSanityLow.value = 0;
   closeMap();
   $('end-title').textContent = won ? '你切出去了' : '你被留在 ' + levelCfg().name;
   $('end-title').style.color = won ? '#f7dc6f' : '';
@@ -1870,6 +2385,7 @@ function hitEnemy(enemy, damage, dir, point) {
   setTimeout(() => { hm.style.opacity = 0; }, 90);
   if (enemy.hp <= 0) {
     enemy.dead = true;
+    if (enemy.mesh.shadowDisc) enemy.mesh.shadowDisc.visible = false;
     G.kills++;
     G.score += enemy.score;
     AudioSys.kill();
@@ -2003,7 +2519,33 @@ function animate() {
   }
   if (G.state === 'playing' || (G.state === 'paused' && MP.active)) updateGame(dt);
   else if (G.state !== 'paused' && G.state !== 'dead') updateMenuCamera(dt);
+  FX.uniforms.uFxTime.value = G.time;
+  if (FX.enabled) {
+    // 積水漣漪微漂移（純 UV 位移，幾乎零開銷）
+    puddleNormalTex.offset.x = (puddleNormalTex.offset.x + dt * 0.018) % 1;
+    puddleNormalTex.offset.y = (puddleNormalTex.offset.y + dt * 0.011) % 1;
+    updateDustMotes(dt, camera.position);
+  }
   renderer.render(scene, camera);
+}
+function updateDustMotes(dt, center) {
+  if (!dustPoints.visible) return;
+  const arr = dustGeo.attributes.position.array;
+  const half = DUST_BOX * 0.5;
+  for (let i = 0; i < DUST_N; i++) {
+    const s = dustSeed[i], idx = i * 3;
+    arr[idx]     += (s.vx + Math.sin(G.time * 0.6 + s.ph) * 0.06) * dt;
+    arr[idx + 1] += (s.vy + Math.cos(G.time * 0.45 + s.ph) * 0.04) * dt;
+    arr[idx + 2] += (s.vz + Math.sin(G.time * 0.5 + s.ph * 1.3) * 0.06) * dt;
+    // 以攝影機為中心循環包裹，讓塵埃無所不在但只維護 150 顆
+    let dx = arr[idx] - center.x;
+    if (dx > half) arr[idx] -= DUST_BOX; else if (dx < -half) arr[idx] += DUST_BOX;
+    let dz = arr[idx + 2] - center.z;
+    if (dz > half) arr[idx + 2] -= DUST_BOX; else if (dz < -half) arr[idx + 2] += DUST_BOX;
+    if (arr[idx + 1] > DUST_H + 0.2) arr[idx + 1] = 0.25;
+    else if (arr[idx + 1] < 0.2) arr[idx + 1] = DUST_H + 0.1;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
 }
 function updateMenuCamera(dt) {
   menuT += dt * 0.055;
@@ -2012,7 +2554,9 @@ function updateMenuCamera(dt) {
     Math.sin(menuT) * r);
   camera.lookAt(Math.cos(menuT + 0.9) * r, 1.8, Math.sin(menuT + 0.9) * r);
   gunGroup.visible = false;
-  placePoolLights(camera.position);
+  FX.entityNear = 0; FX.sanityLow = 0;
+  FX.uniforms.uFxEntityNear.value = 0; FX.uniforms.uFxSanityLow.value = 0;
+  placePoolLights(camera.position, dt);
   if (Math.random() < dt * 0.5) flickerOverlay();
 }
 function flickerOverlay() {
@@ -2021,18 +2565,101 @@ function flickerOverlay() {
   setTimeout(() => { o.style.opacity = 0; }, rand(40, 130));
 }
 let poolLightT = 0;
-function placePoolLights(center) {
+const _tmpColA = new THREE.Color(), _tmpColB = new THREE.Color();
+function placePoolLights(center, dt) {
+  dt = Math.min(dt || 0.016, 0.05);
   const now = performance.now();
-  if (now - poolLightT < 220) return;
-  poolLightT = now;
-  const sorted = lightPanels
-    .map(p => ({ p, d:(p.x - center.x) ** 2 + (p.z - center.z) ** 2 }))
-    .sort((a, b) => a.d - b.d).slice(0, poolLights.length);
-  sorted.forEach(({ p }, i) => {
-    poolLights[i].position.set(p.x, WALL_H - 0.35, p.z);
-    poolLights[i].intensity = (19 + Math.sin(G.time * 47 + i * 9) * 0.8
-      + Math.sin(G.time * 7.7 + i * 3.1) * 1.4) * (p.dim || 1);
-  });
+  const fx = FX.enabled;
+  if (now - poolLightT >= 220) {
+    poolLightT = now;
+    const ranked = lightPanels
+      .map((p, idx) => ({ p, idx, d:(p.x - center.x) ** 2 + (p.z - center.z) ** 2 }))
+      .sort((a, b) => a.d - b.d);
+    const chosen = ranked.slice(0, poolLights.length);
+    if (!fx) {
+      chosen.forEach(({ p }, i) => {
+        poolLights[i].position.set(p.x, WALL_H - 0.35, p.z);
+        poolLights[i].intensity = (19 + Math.sin(G.time * 47 + i * 9) * 0.8
+          + Math.sin(G.time * 7.7 + i * 3.1) * 1.4) * (p.dim || 1);
+      });
+    } else {
+      // 平滑分配槽位：維持已選燈管不跳動，避免邊走邊閃
+      const keep = new Set(chosen.map(c => c.idx));
+      const assigned = new Set();
+      for (let i = 0; i < FX.poolSlots.length; i++) {
+        const sl = FX.poolSlots[i];
+        if (keep.has(sl.panelIdx)) assigned.add(sl.panelIdx);
+        else sl.panelIdx = -1;
+      }
+      const need = chosen.filter(c => !assigned.has(c.idx));
+      let ni = 0;
+      for (let i = 0; i < FX.poolSlots.length && ni < need.length; i++) {
+        const sl = FX.poolSlots[i];
+        if (sl.panelIdx === -1) {
+          const c = need[ni++];
+          sl.panelIdx = c.idx;
+          sl.targetX = c.p.x; sl.targetZ = c.p.z;
+          sl.dim = c.p.dim || 1;
+          if (sl.curI < 0.1) { sl.curX = c.p.x; sl.curZ = c.p.z; }
+        }
+      }
+      // 更新霧中體積光暈池（最近 12 盞）
+      const haloList = ranked.slice(0, HALO_POOL_N);
+      for (let i = 0; i < HALO_POOL_N; i++) {
+        const hs = haloSlots[i], item = haloList[i];
+        if (!item) { hs.disc.visible = hs.cone.visible = false; continue; }
+        hs.x = item.p.x; hs.z = item.p.z; hs.dim = item.p.dim || 1;
+        hs.flickerRef = item.p.flickerRef || null;
+        hs.disc.position.set(hs.x, WALL_H - 0.11, hs.z);
+        hs.cone.position.set(hs.x, WALL_H - 1.56, hs.z);
+        hs.disc.visible = hs.cone.visible = fx;
+      }
+    }
+  }
+  if (!fx) return;
+  const cfg = levelCfg();
+  const baseColHex = cfg.panel;
+  const near = FX.entityNear || 0;
+  let totalBright = 0;
+  for (let i = 0; i < FX.poolSlots.length; i++) {
+    const sl = FX.poolSlots[i];
+    const lp = sl.panelIdx >= 0 ? lightPanels[sl.panelIdx] : null;
+    const flick = lp && lp.flickerRef ? lp.flickerRef.state : 1;
+    const hum = 0.96 + 0.04 * Math.sin(G.time * 47 + i * 9) + 0.03 * Math.sin(G.time * 7.7 + i * 3.1);
+    const eDip = 1 - near * 0.34 * (0.7 + 0.3 * Math.sin(G.time * 15 + i));
+    sl.targetI = lp ? 34 * (lp.dim || 1) * flick * hum * eDip : 0;
+    const kPos = Math.min(1, dt * 10), kI = Math.min(1, dt * 9);
+    // 僅在接近目標且熄暗時快速重定位，減少移動跳光感
+    sl.curX += (sl.targetX - sl.curX) * (sl.curI < 4 ? 0.5 : kPos);
+    sl.curZ += (sl.targetZ - sl.curZ) * (sl.curI < 4 ? 0.5 : kPos);
+    sl.curI += (sl.targetI - sl.curI) * (flick < 0.25 ? 0.65 : kI);
+    poolLights[i].position.set(sl.curX, WALL_H - 0.38, sl.curZ);
+    poolLights[i].intensity = sl.curI;
+    // 實體接近時燈光略微偏冷病態橄欖色
+    _tmpColA.setHex(baseColHex);
+    _tmpColB.setHex(0x9fb892);
+    poolLights[i].color.copy(_tmpColA).lerp(_tmpColB, near * 0.48);
+    totalBright += sl.curI / 34;
+  }
+  // 體積光暈透明度和閃爍同步
+  for (let i = 0; i < HALO_POOL_N; i++) {
+    const hs = haloSlots[i];
+    if (!hs.disc.visible) continue;
+    const fl = hs.flickerRef ? hs.flickerRef.state : 1;
+    const dist = Math.hypot(hs.x - center.x, hs.z - center.z);
+    const fade = clamp(1 - (dist - 12) / 26, 0, 1);
+    const eDip = 1 - near * 0.3;
+    const targetA = hs.dim * fl * fade * eDip;
+    hs.alpha += (targetA - hs.alpha) * Math.min(1, dt * 10);
+    hs.disc.material.opacity = 0.22 * hs.alpha;
+    hs.cone.material.opacity = 0.036 * hs.alpha;
+  }
+  // 非對稱微幅人眼適應（暗區微提亮、亮光區快速收縮）
+  const lumEst = clamp(totalBright / 6, 0, 1);
+  const expTarget = clamp(FX.exposureBase + (0.48 - lumEst) * 0.22 - (muzzleLight ? muzzleLight.intensity * 0.004 : 0), 1.06, 1.30);
+  const adaptRate = expTarget < FX.exposureCur ? 5.0 : 1.6;
+  FX.exposureCur += (expTarget - FX.exposureCur) * Math.min(1, dt * adaptRate);
+  renderer.toneMappingExposure = FX.exposureCur;
 }
 function alertEnemies(x, z, radius) {
   if (!isHostOrSingle()) return;
@@ -2056,9 +2683,20 @@ function allPlayerPositions() {
 function updateGuide(dt) {
   const arrow = $('guide-arrow');
   const full = G.shards >= G.shardsNeed && G.exitPos && G.state === 'playing';
+  const k = Math.min(1, dt * 3);
+  const pulse = 0.82 + 0.18 * Math.sin(G.time * 2.8);
   if (G.exitBeacon)
-    G.exitBeacon.material.opacity += ((full ? 0.32 + Math.sin(G.time * 3) * 0.1 : 0) -
-      G.exitBeacon.material.opacity) * Math.min(1, dt * 3);
+    G.exitBeacon.material.opacity += ((full ? 0.36 * pulse : 0) -
+      G.exitBeacon.material.opacity) * k;
+  if (G.exitFloorGlow)
+    G.exitFloorGlow.material.opacity += ((full ? 0.42 * pulse : 0) -
+      G.exitFloorGlow.material.opacity) * k;
+  if (G.exitLight) {
+    const tI = full ? 46 * pulse : (FX.enabled ? 18 : 14);
+    G.exitLight.intensity += (tI - G.exitLight.intensity) * k;
+  }
+  FX.exitActive += ((full && FX.enabled ? 1 : 0) - FX.exitActive) * k;
+  FX.uniforms.uFxExitActive.value = FX.exitActive;
   if (!arrow) return;
   if (!full || G.downed) { arrow.classList.add('hidden'); return; }
   const dx = G.exitPos.x - playerPos.x, dz = G.exitPos.z - playerPos.z;
@@ -2171,17 +2809,20 @@ function updateGame(dt) {
   G.bloom = Math.max(0, G.bloom - dt * 0.06);
   $('crosshair').style.setProperty('--spread', (G.bloom * 900).toFixed(1) + 'px');
   // 理智：緩慢下降，異常區/實體靠近更快
+  let nearestEnemyDist = 1e9;
+  for (const e of G.enemies) if (!e.dead)
+    nearestEnemyDist = Math.min(nearestEnemyDist, Math.hypot(e.mesh.group.position.x - playerPos.x,
+      e.mesh.group.position.z - playerPos.z));
+  const entityTarget = nearestEnemyDist < 14 ? clamp(1 - (nearestEnemyDist - 2.2) / 11.8, 0, 1) : 0;
+  FX.entityNear += (entityTarget - FX.entityNear) * Math.min(1, dt * 4.5);
+  FX.uniforms.uFxEntityNear.value = FX.enabled ? FX.entityNear : 0;
   if (!G.downed && G.state === 'playing') {
     let drain = 0.16 * (1 + G.cycle * 0.25);
     for (const it of G.items) {
       if (it.kind === 'anomaly' && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 6) drain += 2.2;
       if (it.kind === 'window' && !it.used && Math.hypot(it.x - playerPos.x, it.z - playerPos.z) < 3.5) drain += 0.8;
     }
-    let nearestE = 1e9;
-    for (const e of G.enemies) if (!e.dead)
-      nearestE = Math.min(nearestE, Math.hypot(e.mesh.group.position.x - playerPos.x,
-        e.mesh.group.position.z - playerPos.z));
-    if (nearestE < 8) drain += (8 - nearestE) * 0.38;
+    if (nearestEnemyDist < 8) drain += (8 - nearestEnemyDist) * 0.38;
     G.sanity = Math.max(0, G.sanity - drain * dt);
     if (G.sanity < 35) {
       G.halluCd -= dt;
@@ -2199,8 +2840,31 @@ function updateGame(dt) {
     if (G.sanity <= 0) onPlayerDown();
     if ((G.time * 2 | 0) !== ((G.time - dt) * 2 | 0)) updateHUD();
   }
+  const sanityLowTarget = G.sanity < 45 ? (45 - G.sanity) / 45 : 0;
+  FX.sanityLow += (sanityLowTarget - FX.sanityLow) * Math.min(1, dt * 3);
+  FX.uniforms.uFxSanityLow.value = FX.enabled ? FX.sanityLow : 0;
   const sanityRoll = G.sanity < 40 ? Math.sin(G.time * 1.7) * 0.035 * (40 - G.sanity) / 40 : 0;
-  $('sanity-overlay').style.opacity = G.sanity < 45 ? (45 - G.sanity) / 45 * 0.9 : 0;
+  const sanOv = $('sanity-overlay');
+  if (sanOv) {
+    const sPulse = FX.enabled ? 0.88 + 0.12 * Math.sin(G.time * 2.1) : 1;
+    sanOv.style.opacity = sanityLowTarget * 0.9 * sPulse;
+    sanOv.style.transform = FX.enabled ? 'scale(' + (1.08 - sanityLowTarget * 0.08).toFixed(3) + ')' : '';
+  }
+  if (FX.enabled) {
+    const entOv = $('entity-overlay');
+    if (entOv) {
+      const ePulse = 0.72 + 0.28 * Math.sin(G.time * (5.2 + FX.entityNear * 5));
+      entOv.style.opacity = (FX.entityNear * 0.72 * ePulse).toFixed(3);
+      entOv.style.transform = 'scale(' + (1.09 - FX.entityNear * 0.09).toFixed(3) + ')';
+    }
+    // 霧密度與暗角隨實體接近略微收緊
+    const cfgFog = levelCfg();
+    scene.fog.density = cfgFog.fogD * 1.22 * (1 + FX.entityNear * 0.22 + FX.sanityLow * 0.16);
+    const vig = document.documentElement.style;
+    const tighten = Math.max(FX.entityNear * 12, FX.sanityLow * 10);
+    vig.setProperty('--vig-inner', (44 - tighten).toFixed(1) + '%');
+    vig.setProperty('--vig-outer', Math.min(0.92, 0.76 + FX.entityNear * 0.12 + FX.sanityLow * 0.08).toFixed(2));
+  }
   const eyeY = G.downed ? 0.55 : playerPos.y;
   camera.position.set(
     playerPos.x + rand(-1, 1) * G.shake * 0.05,
@@ -2222,7 +2886,7 @@ function updateGame(dt) {
   if (muzzleFlash) muzzleFlash.material.opacity =
     Math.max(0, muzzleFlash.material.opacity - dt * 14);
   if (muzzleLight) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 260);
-  placePoolLights(playerPos);
+  placePoolLights(playerPos, dt);
 
   G.fireCd -= dt;
   if (G.firing && !G.downed && (WEAPONS[G.current].auto || !G.firedOnce)) {
@@ -2305,6 +2969,7 @@ function updateEnemies(dt) {
     const e = G.enemies[i];
     const pos = e.mesh.group.position;
     if (e.dead) {
+      if (e.mesh.shadowDisc) e.mesh.shadowDisc.visible = false;
       pos.y -= dt * 0.9;
       e.mesh.group.rotation.x -= dt * 1.8;
       if (pos.y < -2.4) { scene.remove(e.mesh.group); G.enemies.splice(i, 1); }
@@ -2418,6 +3083,7 @@ function updateGuestEnemies(dt) {
     const e = G.enemies[i];
     const pos = e.mesh.group.position;
     if (e.dead) {
+      if (e.mesh.shadowDisc) e.mesh.shadowDisc.visible = false;
       pos.y -= dt * 0.9;
       e.mesh.group.rotation.x -= dt * 1.8;
       if (pos.y < -2.4) { scene.remove(e.mesh.group); G.enemies.splice(i, 1); }
@@ -2704,6 +3370,9 @@ function toMenu() {
   $('touch-controls').classList.add('hidden');
   $('damage-flash').style.opacity = 0;
   $('sanity-overlay').style.opacity = 0;
+  if ($('entity-overlay')) $('entity-overlay').style.opacity = 0;
+  FX.entityNear = 0; FX.sanityLow = 0;
+  FX.uniforms.uFxEntityNear.value = 0; FX.uniforms.uFxSanityLow.value = 0;
   renderMenuLoadout();
   showScreen('screen-menu');
   AudioSys.setHumLevel(0.01);
@@ -3434,6 +4103,8 @@ function ensureRemotePlayer(slot) {
   const pl0 = MP.players.find(p => p.slot === slot);
   const label = textSprite(displayName(pl0 || { slot }), '#ffffff', 1.15);
   label.position.y = 2.35; g.add(label);
+  const rShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  rShadow.position.set(0, 0.02, 0); g.add(rShadow);
   g.userData.label = label; g.userData.labelName = displayName(pl0 || { slot });
   scene.add(g);
   remoteMeshes[slot] = g;
